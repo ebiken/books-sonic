@@ -1,0 +1,586 @@
+= VXLAN Object Mapping in SWSS
+
+== Overview
+
+VXLAN (Virtual Extensible LAN, RFC 7348) is the primary overlay encapsulation used in SONiC for building network virtualization overlays.
+SONiC supports two main VXLAN use cases:
+
+* **L2 VXLAN** -- Extends Layer 2 domains across an IP fabric using EVPN Type-2 (MAC/IP) and Type-3 (Inclusive Multicast) routes. VLANs are mapped to VNIs (VXLAN Network Identifiers).
+* **L3 VXLAN** -- Provides inter-subnet routing across the fabric using EVPN Type-5 (IP Prefix) routes. VRFs are mapped to VNIs for symmetric IRB (Integrated Routing and Bridging).
+
+The Switch State Service (SWSS) is the orchestration layer that translates user configuration into hardware programming.
+VXLAN configuration flows through the following pipeline:
+
+....
+CONFIG_DB --> *Mgr daemons --> APP_DB --> *Orch agents --> SAI API --> ASIC_DB
+....
+
+This chapter provides a comprehensive mapping of all VXLAN-related objects across SONiC databases, the SWSS orchestration agents that process them, and the SAI objects ultimately programmed into the ASIC.
+
+
+== VXLAN-Related Database Tables
+
+=== CONFIG_DB Tables
+
+CONFIG_DB stores persistent user configuration. The following tables define VXLAN behavior.
+
+==== VXLAN_TUNNEL
+
+Defines the VXLAN tunnel endpoint (VTEP) with a source IP address.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_TUNNEL\|<tunnel_name>`
+| Fields | `src_ip` -- Source VTEP IP address (typically a loopback)
+|===
+
+Example:
+
+[source]
+----
+VXLAN_TUNNEL|vtep1
+  "src_ip": "10.0.0.1"
+----
+
+==== VXLAN_TUNNEL_MAP
+
+Maps a VNI to a VLAN for L2 VXLAN.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_TUNNEL_MAP\|<tunnel_name>\|<map_name>`
+| Fields | `vni` -- VXLAN Network Identifier +
+`vlan` -- VLAN ID (e.g., `Vlan100`)
+|===
+
+Example:
+
+[source]
+----
+VXLAN_TUNNEL_MAP|vtep1|map_100
+  "vni": "10100"
+  "vlan": "Vlan100"
+----
+
+==== VXLAN_EVPN_NVO
+
+Associates EVPN Network Virtualization Overlay settings with a VXLAN tunnel.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_EVPN_NVO\|<nvo_name>`
+| Fields | `source_vtep` -- Name of the VXLAN_TUNNEL to use
+|===
+
+Example:
+
+[source]
+----
+VXLAN_EVPN_NVO|nvo1
+  "source_vtep": "vtep1"
+----
+
+==== VNET
+
+Defines a virtual network for L3 VXLAN, binding a VRF to a VNI.
+
+[cols="1,3"]
+|===
+| Key | `VNET\|<vnet_name>`
+| Fields | `vxlan_tunnel` -- Name of the VXLAN_TUNNEL +
+`vni` -- L3 VNI for this VNet +
+`scope` -- Scope (default) +
+`peer_list` -- Comma-separated list of peer VNet names
+|===
+
+Example:
+
+[source]
+----
+VNET|Vnet_3000
+  "vxlan_tunnel": "vtep1"
+  "vni": "3000"
+  "scope": "default"
+----
+
+=== APP_DB Tables
+
+APP_DB holds processed configuration written by manager daemons and consumed by orchestration agents.
+
+==== VXLAN_TUNNEL_TABLE
+
+Tunnel information written by VxlanMgr.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_TUNNEL_TABLE:<tunnel_name>`
+| Fields | `src_ip` -- Source VTEP IP
+|===
+
+==== VXLAN_TUNNEL_MAP_TABLE
+
+VNI-to-VLAN mappings written by VxlanMgr.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_TUNNEL_MAP_TABLE:<tunnel_name>:<map_name>`
+| Fields | `vni` -- VNI value +
+`vlan` -- VLAN name
+|===
+
+==== VNET_ROUTE_TUNNEL_TABLE
+
+Routes with tunnel nexthops for L3 VXLAN, populated by fpmsyncd from FRR or by VNet route configuration.
+
+[cols="1,3"]
+|===
+| Key | `VNET_ROUTE_TUNNEL_TABLE:<vnet_name>:<prefix>`
+| Fields | `endpoint` -- Remote VTEP IP +
+`vni` -- VNI (optional, for asymmetric) +
+`mac_address` -- Router MAC of remote VTEP
+|===
+
+==== VXLAN_FDB_TABLE
+
+Remote MAC entries learned via EVPN Type-2 routes, populated by fdbsyncd.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_FDB_TABLE:<vlan_name>:<mac_address>`
+| Fields | `remote_vtep` -- Remote VTEP IP +
+`type` -- `dynamic` or `static` +
+`vni` -- VNI
+|===
+
+=== STATE_DB Tables
+
+STATE_DB reflects runtime operational status.
+
+==== STATE_VXLAN_TUNNEL_TABLE
+
+Operational status of VXLAN tunnels.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_TUNNEL_TABLE\|<tunnel_name>`
+| Fields | `src_ip` -- Source IP +
+`dst_ip` -- Destination IP (for P2P tunnels) +
+`tnl_src` -- Source indication (`EVPN` or `CLI`)
+|===
+
+==== VXLAN_REMOTE_VNI_TABLE
+
+Remote VNI endpoints discovered via EVPN.
+
+[cols="1,3"]
+|===
+| Key | `VXLAN_REMOTE_VNI_TABLE\|Vlan<id>:<remote_vtep_ip>`
+| Fields | `vni` -- VNI value
+|===
+
+=== ASIC_DB (SAI Objects)
+
+ASIC_DB stores the SAI object state programmed by orchagent.
+Each entry uses the key format `ASIC_STATE:SAI_OBJECT_TYPE_<type>:oid:0x<hex_id>`.
+
+The VXLAN-related SAI objects stored in ASIC_DB are described in detail in <<sai_objects>>.
+
+
+== SWSS Orchestration Agents
+
+SWSS processes VXLAN configuration through two stages: manager daemons that translate CONFIG_DB to APP_DB, and orchestration agents (orchagent) that translate APP_DB to SAI/ASIC_DB.
+
+=== Manager Daemons
+
+==== VxlanMgr
+
+Source: `sonic-swss/cfgmgr/vxlanmgr.cpp`
+
+VxlanMgr subscribes to CONFIG_DB tables and writes corresponding entries to APP_DB.
+It also programs the Linux kernel with VTEP interfaces using `ip link` commands.
+
+* Subscribes to: `VXLAN_TUNNEL`, `VXLAN_TUNNEL_MAP`, `VXLAN_EVPN_NVO`
+* Writes to: `VXLAN_TUNNEL_TABLE`, `VXLAN_TUNNEL_MAP_TABLE` in APP_DB
+* Updates: `STATE_VXLAN_TUNNEL_TABLE` in STATE_DB upon successful kernel programming
+
+==== VrfMgr
+
+Source: `sonic-swss/cfgmgr/vrfmgr.cpp`
+
+VrfMgr manages VRF configuration, including VRF-to-VNI bindings for L3 VXLAN.
+
+* Subscribes to: `VRF` table in CONFIG_DB
+* Creates: Linux VRF devices in the kernel
+* Writes to: `VRF_TABLE` in APP_DB
+
+=== VxlanOrch
+
+Source: `sonic-swss/orchagent/vxlanorch.cpp`
+
+VxlanOrch is the primary orchestration agent for VXLAN tunnel objects.
+It creates SAI tunnel infrastructure when triggered by the first VLAN-VNI mapping, VNET entry, or EVPN NVO configuration.
+
+* Subscribes to: `VXLAN_TUNNEL_TABLE`, `VXLAN_TUNNEL_MAP_TABLE` in APP_DB
+* Creates SAI objects:
+** `SAI_TUNNEL` -- The VXLAN tunnel with encap/decap mappers
+** `SAI_TUNNEL_MAP` -- Mapper objects for VNI-VLAN and VNI-VRF translations
+** `SAI_TUNNEL_MAP_ENTRY` -- Individual VNI-to-VLAN or VNI-to-VRF bindings
+** `SAI_TUNNEL_TERM_TABLE_ENTRY` -- P2MP tunnel termination for decapsulation
+
+=== VNetOrch
+
+Source: `sonic-swss/orchagent/vnetorch.cpp`
+
+VNetOrch handles virtual network objects for L3 VXLAN.
+
+* Subscribes to: `VNET_TABLE` in APP_DB
+* Creates SAI objects:
+** `SAI_VIRTUAL_ROUTER` -- VRF instance for the VNet
+** `SAI_TUNNEL_MAP_ENTRY` -- VNI-to-VRF mapping entries on the tunnel
+
+=== EvpnNvoOrch
+
+Source: `sonic-swss/orchagent/vxlanorch.cpp`
+
+EvpnNvoOrch manages the EVPN NVO object lifecycle and coordinates with VxlanOrch for tunnel creation.
+
+* Subscribes to: `VXLAN_EVPN_NVO` in APP_DB
+* Coordinates: Tunnel creation/deletion through VxlanOrch
+
+=== FdbOrch
+
+Source: `sonic-swss/orchagent/fdborch.cpp`
+
+FdbOrch is extended for VXLAN to handle remote MAC entries learned via EVPN Type-2 routes.
+
+* Subscribes to: `VXLAN_FDB_TABLE` in APP_DB
+* Creates SAI objects:
+** `SAI_FDB_ENTRY` -- MAC entry with bridge port type set to tunnel
+** `SAI_BRIDGE_PORT` -- Tunnel bridge port for the remote VTEP
+
+=== VrfOrch and RouteOrch
+
+Source: `sonic-swss/orchagent/vrforch.cpp`, `sonic-swss/orchagent/routeorch.cpp`
+
+VrfOrch creates SAI VRF objects. RouteOrch handles routes with tunnel nexthops for L3 VXLAN.
+
+* VrfOrch subscribes to: `VRF_TABLE` in APP_DB
+* VrfOrch creates: `SAI_VIRTUAL_ROUTER` objects
+* RouteOrch subscribes to: `ROUTE_TABLE`, `VNET_ROUTE_TUNNEL_TABLE` in APP_DB
+* RouteOrch creates:
+** `SAI_ROUTE_ENTRY` -- Route entries pointing to tunnel nexthops
+** `SAI_NEXT_HOP` -- Tunnel nexthop objects with remote VTEP IP
+
+
+[[sai_objects]]
+== SAI Objects for VXLAN
+
+The Switch Abstraction Interface (SAI) defines the hardware-agnostic objects that orchagent programs into the ASIC.
+
+=== SAI_TUNNEL
+
+The top-level tunnel object representing a VXLAN VTEP.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_TUNNEL`
+| Key Attributes |
+`SAI_TUNNEL_ATTR_TYPE` = `SAI_TUNNEL_TYPE_VXLAN` +
+`SAI_TUNNEL_ATTR_ENCAP_SRC_IP` = Source VTEP IP +
+`SAI_TUNNEL_ATTR_ENCAP_MAPPERS` = List of encap SAI_TUNNEL_MAP OIDs +
+`SAI_TUNNEL_ATTR_DECAP_MAPPERS` = List of decap SAI_TUNNEL_MAP OIDs
+|===
+
+=== SAI_TUNNEL_MAP and SAI_TUNNEL_MAP_ENTRY
+
+Tunnel maps define the translation type. Tunnel map entries bind specific values.
+
+**SAI_TUNNEL_MAP types:**
+
+[cols="1,2"]
+|===
+| Type | Description
+| `VNI_TO_VLAN_ID` | Decap: Maps incoming VNI to local VLAN (L2)
+| `VLAN_ID_TO_VNI` | Encap: Maps local VLAN to outgoing VNI (L2)
+| `VNI_TO_VIRTUAL_ROUTER_ID` | Decap: Maps incoming VNI to VRF (L3)
+| `VIRTUAL_ROUTER_ID_TO_VNI` | Encap: Maps VRF to outgoing VNI (L3)
+|===
+
+**SAI_TUNNEL_MAP_ENTRY:**
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_TUNNEL_MAP_ENTRY`
+| Key Attributes |
+`SAI_TUNNEL_MAP_ENTRY_ATTR_TUNNEL_MAP` = Parent SAI_TUNNEL_MAP OID +
+`SAI_TUNNEL_MAP_ENTRY_ATTR_VNI_ID_KEY` = VNI value +
+`SAI_TUNNEL_MAP_ENTRY_ATTR_VLAN_ID_VALUE` = VLAN ID (for L2) +
+`SAI_TUNNEL_MAP_ENTRY_ATTR_VR_ID_VALUE` = VRF OID (for L3)
+|===
+
+=== SAI_TUNNEL_TERM_TABLE_ENTRY
+
+Tunnel termination entry for decapsulating incoming VXLAN packets.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_TUNNEL_TERM_TABLE_ENTRY`
+| Key Attributes |
+`SAI_TUNNEL_TERM_TABLE_ENTRY_ATTR_TYPE` = `P2MP` (multipoint) +
+`SAI_TUNNEL_TERM_TABLE_ENTRY_ATTR_DST_IP` = Local VTEP IP +
+`SAI_TUNNEL_TERM_TABLE_ENTRY_ATTR_TUNNEL_TYPE` = `VXLAN` +
+`SAI_TUNNEL_TERM_TABLE_ENTRY_ATTR_ACTION_TUNNEL_ID` = SAI_TUNNEL OID
+|===
+
+=== SAI_BRIDGE_PORT (L2) and SAI_VIRTUAL_ROUTER (L3)
+
+These objects connect VXLAN tunnels to the L2 bridge domain and L3 routing domain respectively.
+
+**SAI_BRIDGE_PORT** -- Created for each remote VTEP in L2 VXLAN:
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_BRIDGE_PORT`
+| Key Attributes |
+`SAI_BRIDGE_PORT_ATTR_TYPE` = `SAI_BRIDGE_PORT_TYPE_TUNNEL` +
+`SAI_BRIDGE_PORT_ATTR_TUNNEL_ID` = SAI_TUNNEL OID +
+`SAI_BRIDGE_PORT_ATTR_BRIDGE_ID` = Bridge OID
+|===
+
+**SAI_VIRTUAL_ROUTER** -- Created for each VRF in L3 VXLAN:
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_VIRTUAL_ROUTER`
+| Key Attributes | VRF-specific attributes (admin state, MAC, etc.)
+|===
+
+
+== Object Relationship Visualizations
+
+=== Data Flow: CONFIG_DB to ASIC_DB
+
+The following diagram shows the end-to-end data flow from user configuration through SWSS to hardware programming.
+
+[plantuml, vxlan-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam componentStyle rectangle
+skinparam databaseBackgroundColor #E8F5E9
+skinparam rectangleBackgroundColor #E3F2FD
+
+database "CONFIG_DB" as CDB {
+  [VXLAN_TUNNEL] as ct
+  [VXLAN_TUNNEL_MAP] as ctm
+  [VXLAN_EVPN_NVO] as cnvo
+  [VNET] as cvn
+  [VRF] as cvrf
+}
+
+rectangle "Manager Daemons" as MGR {
+  [VxlanMgr] as vmgr
+  [VrfMgr] as vrfmgr
+}
+
+database "APP_DB" as ADB {
+  [VXLAN_TUNNEL_TABLE] as at
+  [VXLAN_TUNNEL_MAP_TABLE] as atm
+  [VNET_TABLE] as avt
+  [VRF_TABLE] as avrf
+  [VXLAN_FDB_TABLE] as afdb
+}
+
+rectangle "fdbsyncd / fpmsyncd" as SYNC {
+}
+
+rectangle "Orchestration Agents\n(orchagent)" as ORCH {
+  [VxlanOrch] as vo
+  [VNetOrch] as vno
+  [EvpnNvoOrch] as eno
+  [FdbOrch] as fo
+  [VrfOrch] as vro
+  [RouteOrch] as ro
+}
+
+database "ASIC_DB" as ASICDB {
+  [SAI_TUNNEL] as st
+  [SAI_TUNNEL_MAP] as stm
+  [SAI_TUNNEL_MAP_ENTRY] as stme
+  [SAI_TUNNEL_TERM] as stt
+  [SAI_BRIDGE_PORT] as sbp
+  [SAI_VIRTUAL_ROUTER] as svr
+  [SAI_FDB_ENTRY] as sfdb
+  [SAI_ROUTE_ENTRY] as sre
+}
+
+database "STATE_DB" as SDB {
+  [STATE_VXLAN_TUNNEL_TABLE] as svtt
+}
+
+ct -down-> vmgr
+ctm -down-> vmgr
+cnvo -down-> vmgr
+cvn -down-> vmgr
+cvrf -down-> vrfmgr
+
+vmgr -down-> at
+vmgr -down-> atm
+vmgr -right-> svtt : status
+vrfmgr -down-> avrf
+
+SYNC -down-> afdb : EVPN Type-2
+
+at -down-> vo
+atm -down-> vo
+avt -down-> vno
+cnvo -down-> eno
+afdb -down-> fo
+avrf -down-> vro
+
+vo -down-> st
+vo -down-> stm
+vo -down-> stme
+vo -down-> stt
+vno -down-> svr
+fo -down-> sbp
+fo -down-> sfdb
+vro -down-> svr
+ro -down-> sre
+@enduml
+----
+
+
+=== Object Relationship Map
+
+The following diagram shows how configuration objects relate to each other and to the SAI objects they create.
+Solid arrows represent direct references between objects.
+Dashed arrows represent creation relationships across the orchestration boundary.
+
+[plantuml, vxlan-object-relationships, png]
+----
+@startuml
+skinparam classAttributeIconSize 0
+skinparam defaultFontSize 10
+skinparam classBackgroundColor #FFFDE7
+skinparam classBorderColor #F9A825
+left to right direction
+
+package "CONFIG_DB Objects" as CFG {
+  class "VXLAN_TUNNEL" as VT {
+    src_ip: IP address
+  }
+
+  class "VXLAN_TUNNEL_MAP" as VTM {
+    vni: integer
+    vlan: Vlan ID
+  }
+
+  class "VXLAN_EVPN_NVO" as NVO {
+    source_vtep: tunnel name
+  }
+
+  class "VNET" as VNET {
+    vxlan_tunnel: tunnel name
+    vni: integer
+    scope: default
+  }
+}
+
+package "SAI Objects" as SAI #E3F2FD {
+  class "SAI_TUNNEL" as ST {
+    type: VXLAN
+    encap_src_ip
+    encap_mappers[]
+    decap_mappers[]
+  }
+
+  class "SAI_TUNNEL_MAP" as STM {
+    type: VNI_TO_VLAN
+          VLAN_TO_VNI
+          VNI_TO_VRF
+          VRF_TO_VNI
+  }
+
+  class "SAI_TUNNEL_MAP_ENTRY" as STME {
+    vni_id_key
+    vlan_id_value
+    vr_id_value
+  }
+
+  class "SAI_TUNNEL_TERM" as STT {
+    type: P2MP
+    dst_ip
+  }
+
+  class "SAI_BRIDGE_PORT" as SBP {
+    type: TUNNEL
+    tunnel_id
+  }
+
+  class "SAI_VIRTUAL_ROUTER" as SVR {
+    VRF instance
+  }
+}
+
+' CONFIG_DB relationships (solid)
+VT "1" --> "*" VTM : has maps
+NVO "1" --> "1" VT : source_vtep
+VNET --> VT : references tunnel
+
+' SAI internal relationships (solid)
+ST --> "2..4" STM : encap/decap\nmappers
+STM --> "*" STME : contains\nentries
+ST --> STT : termination
+ST --> SBP : bridge port\n(L2)
+STME --> SVR : maps to VRF\n(L3)
+
+' Cross-boundary creation (dashed)
+VT ..> ST : <<VxlanOrch\ncreates>>
+VTM ..> STME : <<VxlanOrch\ncreates>>
+VNET ..> SVR : <<VNetOrch\ncreates>>
+@enduml
+----
+
+
+=== L2 vs L3 VXLAN Object Mapping
+
+The following diagram compares the SAI object chains for L2 VXLAN (VLAN-based) and L3 VXLAN (VRF-based).
+L2 uses bridge ports and FDB entries, while L3 uses virtual routers and route entries with tunnel nexthops.
+
+[plantuml, vxlan-l2-vs-l3, png]
+----
+@startuml
+skinparam defaultFontSize 10
+skinparam rectangleBackgroundColor #FFFDE7
+skinparam packageBackgroundColor #FAFAFA
+
+package "L2 VXLAN (VLAN-VNI Mapping)" as L2 {
+  rectangle "CONFIG_DB\nVXLAN_TUNNEL_MAP\nvlan=Vlan100, vni=10100" as L2_CFG #E8F5E9
+  rectangle "SAI_TUNNEL_MAP\ntype: VNI_TO_VLAN_ID\ntype: VLAN_ID_TO_VNI" as L2_MAP
+  rectangle "SAI_TUNNEL_MAP_ENTRY\nvni=10100 <-> vlan=100" as L2_ENTRY
+  rectangle "SAI_BRIDGE_PORT\ntype: TUNNEL\n(per remote VTEP)" as L2_BP
+  rectangle "SAI_FDB_ENTRY\nMAC -> bridge_port (tunnel)" as L2_FDB
+
+  L2_CFG -down-> L2_MAP : VxlanOrch
+  L2_MAP -down-> L2_ENTRY
+  L2_ENTRY -down-> L2_BP
+  L2_BP -down-> L2_FDB : FdbOrch
+}
+
+package "L3 VXLAN (VRF-VNI Mapping)" as L3 {
+  rectangle "CONFIG_DB\nVNET\nvni=3000, tunnel=vtep1" as L3_CFG #E8F5E9
+  rectangle "SAI_TUNNEL_MAP\ntype: VNI_TO_VIRTUAL_ROUTER_ID\ntype: VIRTUAL_ROUTER_ID_TO_VNI" as L3_MAP
+  rectangle "SAI_TUNNEL_MAP_ENTRY\nvni=3000 <-> vr_id=VRF1" as L3_ENTRY
+  rectangle "SAI_VIRTUAL_ROUTER\nVRF1" as L3_VRF
+  rectangle "SAI_ROUTE_ENTRY\nvr_id=VRF1, prefix" as L3_ROUTE
+  rectangle "SAI_NEXT_HOP\ntype: TUNNEL\nremote VTEP IP" as L3_NH
+
+  L3_CFG -down-> L3_MAP : VNetOrch
+  L3_MAP -down-> L3_ENTRY
+  L3_ENTRY -down-> L3_VRF
+  L3_VRF -down-> L3_ROUTE : RouteOrch
+  L3_ROUTE -down-> L3_NH
+}
+@enduml
+----

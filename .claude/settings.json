@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wc -l*)",
+      "Bash(tail*)",
+      "Bash(tail*)",
+      "Bash(grep *)",
+      "Bash(find *)",
+      "WebSearch",
+      "WebFetch"
+    ]
+  }
+}
