@@ -1,0 +1,201 @@
+= Physical Port Object Mapping in SWSS
+
+== Overview
+
+Physical Ethernet ports are the base hardware resources in SONiC.
+Configuration flows from persistent user intent in CONFIG_DB through manager daemons into APP_DB, where **PortsOrch** programs the ASIC via SAI.
+
+....
+CONFIG_DB --> PortMgr / portsyncd --> APP_DB (PORT_TABLE) --> PortsOrch --> SAI API --> ASIC_DB
+....
+
+This chapter maps **PORT** configuration to **PORT_TABLE**, related STATE_DB operational keys, and **SAI_PORT**.
+Buffer bindings and per-port QoS maps are summarized in the QoS chapter; only the port object itself is detailed here.
+
+Table and macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== Port-Related Database Tables
+
+=== CONFIG_DB Tables
+
+==== PORT
+
+Defines each front-panel (or internal) Ethernet interface: speed, admin state, MTU, FEC, lanes, and related attributes.
+
+[cols="1,3"]
+|===
+| Key | `PORT\|<name>` (e.g. `Ethernet0`)
+| Fields | `admin_status`, `speed`, `mtu`, `fec`, `autoneg`, `lanes`, `alias`, `description`, and platform-specific leaves (see YANG `sonic-port.yang`). Port switching behavior (access / trunk / routed) is not a `mode` field in the port table itself; it is implied by whether the port has VLAN membership entries (**VLAN_MEMBER**) and/or router interface entries (**INTERFACE**).
+|===
+
+Example:
+
+[source]
+----
+PORT|Ethernet0
+  "admin_status": "up"
+  "speed": "100000"
+  "mtu": "9100"
+  "lanes": "0,1,2,3"
+----
+
+==== CABLE_LENGTH
+
+Cable-length parameters used by buffer tuning on some platforms (related to port buffering, not the SAI port object itself).
+
+
+=== APP_DB Tables
+
+==== PORT_TABLE
+
+Canonical application view of ports consumed by **PortsOrch**. Keys align with port names from CONFIG_DB.
+
+[cols="1,3"]
+|===
+| Key | `PORT_TABLE:<port_name>`
+| Fields | Operational parameters mirrored or derived from CONFIG_DB (speed, admin status, MTU, host_tx_ready, supported speeds, etc., depending on release)
+|===
+
+
+=== STATE_DB Tables
+
+==== PORT_TABLE
+
+Runtime port state (oper status, speed, host lanes, supported counters) as published by **PortsOrch** / sync logic.
+
+[cols="1,3"]
+|===
+| Key | `PORT_TABLE\|<port_name>`
+| Fields | `state`, `netdev_oper_status`, `host_tx_ready`, `supported_speeds`, and other read-only fields per platform
+|===
+
+==== PORT_OPERR_TABLE
+
+Operational error information for ports when exposed.
+
+
+=== ASIC_DB (SAI Objects)
+
+ASIC_DB stores SAI object state programmed by orchagent.
+Entry keys use the form `ASIC_STATE:SAI_OBJECT_TYPE_<type>:oid:0x<hex_id>`.
+
+Port-related SAI types are detailed in <<ports_sai_objects>>.
+
+
+== SWSS Components
+
+=== Manager / sync path
+
+==== PortMgr
+
+Source: `sonic-swss/cfgmgr/portmgr.cpp`
+
+Subscribes to CONFIG_DB **PORT** (and related tables where applicable), validates and writes **PORT_TABLE** in APP_DB, and coordinates Linux netdev attributes with the kernel.
+
+==== portsyncd
+
+Source: `sonic-swss/portsyncd`
+
+Synchronizes platform port configuration into initial **PORT_TABLE** entries where the image uses that bootstrap path.
+Older platforms use `port_config.ini`; newer deployments may use `platform.json` or `sonic-platform-common` instead.
+The exact bootstrap mechanism depends on the platform and SONiC image version.
+
+
+=== PortsOrch
+
+Source: `sonic-swss/orchagent/portsorch.cpp`
+
+Primary orchestrator for **PORT_TABLE**.
+
+* Subscribes to: `PORT_TABLE` in APP_DB
+* Creates and updates: `SAI_PORT` (and dependent switch-level defaults)
+* Publishes: operational fields to STATE_DB **PORT_TABLE**
+* Coordinates with: **BufferOrch** / **QosOrch** for queue and buffer profiles attached to the port OID
+
+
+[[ports_sai_objects]]
+== SAI Objects for Physical Ports
+
+=== SAI_PORT
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_PORT`
+| Key attributes |
+`SAI_PORT_ATTR_ADMIN_STATE` +
+`SAI_PORT_ATTR_SPEED` +
+`SAI_PORT_ATTR_MTU` +
+`SAI_PORT_ATTR_FEC_MODE` (where supported) +
+Host interface / breakout-related attributes as implemented by the adapter
+|===
+
+Other SAI objects (queues, ingress priority groups, ACL bindings) reference the **SAI_PORT** OID but are owned by buffer, QoS, or ACL orchestration.
+
+
+== Object Relationship Visualizations
+
+=== Data flow: CONFIG_DB to ASIC_DB
+
+[plantuml, port-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+skinparam rectangleBackgroundColor #E3F2FD
+
+database "CONFIG_DB" as CDB {
+  [PORT] as cp
+}
+
+rectangle "PortMgr / portsyncd" as MGR {
+}
+
+database "APP_DB" as ADB {
+  [PORT_TABLE] as pt
+}
+
+rectangle "orchagent" as ORCH {
+  [PortsOrch] as po
+}
+
+database "ASIC_DB" as ASICDB {
+  [SAI_PORT] as sp
+}
+
+database "STATE_DB" as SDB {
+  [PORT_TABLE] as spt
+}
+
+cp -down-> MGR
+MGR -down-> pt
+pt -down-> po
+po -down-> sp
+po -right-> spt : oper state
+@enduml
+----
+
+
+=== Port as dependency root
+
+Physical **SAI_PORT** OIDs are referenced by VLAN members, router interfaces, LAG members, and ACL bindings.
+
+[plantuml, port-dependencies, png]
+----
+@startuml
+skinparam defaultFontSize 10
+skinparam classBackgroundColor #FFFDE7
+
+class "SAI_PORT" as SP #E3F2FD
+
+class "SAI_BRIDGE_PORT\n(type PORT)" as SBP
+class "SAI_ROUTER_INTERFACE\n(on port)" as SRIF
+class "SAI_LAG_MEMBER" as SLM
+class "SAI_VLAN_MEMBER\n(via bridge port)" as SVM
+
+SP --> SBP : L2 bridge
+SP --> SRIF : L3 RIF
+SP --> SLM : LAG
+SP ..> SVM : VLAN orch\nbinds port to VLAN
+@enduml
+----

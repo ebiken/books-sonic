@@ -1,0 +1,237 @@
+= Router Interfaces and VRF Object Mapping in SWSS
+
+== Overview
+
+SONiC separates **physical port resources** (**SAI_PORT**) from **Layer-3 router interfaces** (**SAI_ROUTER_INTERFACE**, RIF).
+IPv4/IPv6 addresses are configured on interfaces in CONFIG_DB; **IntfMgr** pushes APP_DB entries consumed by **IntfsOrch**, which creates RIFs on ports, VLANs, LAGs, or loopbacks.
+
+**VRF** instances map to **SAI_VIRTUAL_ROUTER** objects via **VrfMgr** and **VrfOrch**. RIFs are bound to a VRF so routes and neighbors are isolated.
+
+....
+CONFIG_DB --> IntfMgr / VrfMgr --> APP_DB --> IntfsOrch / VrfOrch --> SAI --> ASIC_DB
+....
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== RIF and VRF Database Tables
+
+=== CONFIG_DB Tables
+
+==== VRF
+
+[cols="1,3"]
+|===
+| Key | `VRF\|<vrf_name>` (`default` for global table)
+| Fields | `vni` (optional, MPLS/EVPN contexts), `fallback` (BGP allow default import), other leaves per YANG
+|===
+
+==== INTERFACE
+
+L3 addresses on physical Ethernet ports.
+
+[cols="1,3"]
+|===
+| Key | `INTERFACE\|<port>\|<ip_prefix>`
+| Fields | `nat_zone`, `mpls`, `multicast`, `proxy_arp`, etc., per YANG `sonic-interface.yang`
+|===
+
+NOTE: An entry `INTERFACE\|<port>` (without the IP prefix) may also exist to set interface-level attributes such as `vrf_name`. Both the prefix-less key and the prefix key coexist in CONFIG_DB; **IntfMgr** handles both forms.
+
+==== VLAN_INTERFACE
+
+L3 addresses on VLAN SVIs (`Vlan100`).
+
+[cols="1,3"]
+|===
+| Key | `VLAN_INTERFACE\|<Vlan_name>\|<ip_prefix>`
+| Fields | Same class of L3 option leaves as **INTERFACE**
+|===
+
+==== PORTCHANNEL_INTERFACE
+
+L3 on **PortChannel** (see LAG chapter).
+
+[cols="1,3"]
+|===
+| Key | `PORTCHANNEL_INTERFACE\|<lag>\|<ip_prefix>`
+| Fields | L3 option leaves per YANG
+|===
+
+==== LOOPBACK_INTERFACE
+
+L3 on loopback devices (`Loopback0`, ...).
+
+[cols="1,3"]
+|===
+| Key | `LOOPBACK_INTERFACE\|<lo>\|<ip_prefix>`
+| Fields | L3 option leaves per YANG
+|===
+
+==== VLAN_SUB_INTERFACE
+
+Subinterfaces (`Ethernet0.100`) where the feature is enabled (YANG `sonic-vlan-sub-interface`).
+
+
+=== APP_DB Tables
+
+==== VRF_TABLE
+
+[cols="1,3"]
+|===
+| Key | `VRF_TABLE:<vrf_name>`
+| Fields | VRF presence and attributes for orch processing
+|===
+
+==== INTF_TABLE
+
+All router interfaces—**Ethernet**, **Vlan** (SVI), **PortChannel**, **Loopback**, and subinterfaces where supported—are written by **IntfMgr** into the single APP_DB table `INTF_TABLE` (`APP_INTF_TABLE_NAME` in `schema.h`). Keys encode the interface alias and IP prefix.
+
+[cols="1,3"]
+|===
+| Key | `INTF_TABLE:<intf_alias>:<ip_prefix>` (e.g. `Ethernet0:10.0.0.1/24`, `Vlan100:192.168.1.1/24`)
+| Fields | `vrf_name` (optional), `mac` (if applicable), `proxy_arp`, `multicast`, etc.
+|===
+
+
+=== STATE_DB Tables
+
+==== INTERFACE_TABLE
+
+Operational readiness and hardware sync hints for interfaces.
+
+==== VRF_TABLE / VRF_OBJECT_TABLE
+
+VRF lifecycle and object binding state.
+
+
+=== ASIC_DB (SAI Objects)
+
+See <<rif_sai_objects>>.
+
+
+== SWSS Components
+
+=== VrfMgr
+
+Source: `sonic-swss/cfgmgr/vrfmgr.cpp`
+
+* Subscribes to: CONFIG_DB **VRF**
+* Creates: Linux VRF devices (`ip link add vrf <name> type vrf`) and binds slave interfaces; VRF devices provide per-table routing within the same network namespace (not to be confused with network namespaces, which provide full isolation)
+* Writes: **VRF_TABLE** in APP_DB
+
+
+=== IntfMgr
+
+Source: `sonic-swss/cfgmgr/intfmgr.cpp`
+
+* Subscribes to: **INTERFACE**, **VLAN_INTERFACE**, **PORTCHANNEL_INTERFACE**, **LOOPBACK_INTERFACE**, **VLAN_SUB_INTERFACE**
+* Writes: **INTF_TABLE** in APP_DB for all of the above (unified table; keys distinguish interface type)
+* Programs: kernel addresses and netdev flags consistent with configuration
+
+
+=== VrfOrch
+
+Source: `sonic-swss/orchagent/vrforch.cpp`
+
+* Subscribes to: `VRF_TABLE`
+* Creates: `SAI_VIRTUAL_ROUTER` per named VRF
+* Coordinates: default VRF and named VRF reference counting with **IntfsOrch** and **RouteOrch**
+
+
+=== IntfsOrch
+
+Source: `sonic-swss/orchagent/intfsorch.cpp`
+
+* Subscribes to: `INTF_TABLE` in APP_DB
+* Creates: `SAI_ROUTER_INTERFACE` bound to **SAI_PORT**, **SAI_VLAN_RIF** (SVI), **SAI_LAG** RIF, or subinterface port object per SAI capabilities
+* Sets: `SAI_ROUTER_INTERFACE_ATTR_VIRTUAL_ROUTER_ID` to the correct **SAI_VIRTUAL_ROUTER**
+
+
+[[rif_sai_objects]]
+== SAI Objects for RIF and VRF
+
+=== SAI_VIRTUAL_ROUTER
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_VIRTUAL_ROUTER`
+| Key attributes | Admin state, default router MAC where applicable; isolates **ROUTE** and **NEIGHBOR** namespaces in hardware
+|===
+
+=== SAI_ROUTER_INTERFACE
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_ROUTER_INTERFACE`
+| Key attributes |
+`SAI_ROUTER_INTERFACE_ATTR_VIRTUAL_ROUTER_ID` +
+`SAI_ROUTER_INTERFACE_ATTR_TYPE` (`PORT`, `VLAN`, `BRIDGE_PORT`, `SUB_PORT`, `QINQ_PORT`, ...) +
+`SAI_ROUTER_INTERFACE_ATTR_PORT_ID` or VLAN ID / bridge port per type +
+`SAI_ROUTER_INTERFACE_ATTR_SRC_MAC_ADDRESS`
+|===
+
+
+== Object Relationship Visualizations
+
+=== VRF and RIF creation
+
+[plantuml, rif-vrf-flow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+database "CONFIG_DB" as CDB {
+  [VRF] as vrf
+  [VLAN_INTERFACE] as vi
+}
+
+rectangle "VrfMgr / IntfMgr" as MGR {
+}
+
+database "APP_DB" as ADB {
+  [VRF_TABLE] as vt
+  [INTF_TABLE] as vit
+}
+
+rectangle "orchagent" as ORCH {
+  [VrfOrch] as vro
+  [IntfsOrch] as io
+}
+
+database "ASIC_DB" as ASIC {
+  [SAI_VIRTUAL_ROUTER] as svr
+  [SAI_ROUTER_INTERFACE] as srif
+}
+
+vrf -down-> MGR
+vi -down-> MGR
+MGR -down-> vt
+MGR -down-> vit
+vt -down-> vro
+vit -down-> io
+vro -down-> svr
+io -down-> srif
+svr ..> srif : VR binding
+@enduml
+----
+
+
+=== Dependency chain
+
+[plantuml, rif-dependencies, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+class "SAI_VIRTUAL_ROUTER" as VR
+class "SAI_VLAN" as V
+class "SAI_PORT / SAI_LAG" as P
+class "SAI_ROUTER_INTERFACE" as RIF
+
+VR <-- RIF : attr VR id
+P <-- RIF : port-type RIF
+V <-- RIF : SVI-type RIF
+@enduml
+----

@@ -1,0 +1,178 @@
+= ACL Object Mapping in SWSS
+
+== Overview
+
+Access Control Lists filter or mirror traffic at **ingress** or **egress** stages, and may target **L3** (IP), **L2**, or **CTRL_PLANE** binding points depending on platform capability tables in STATE_DB.
+
+CONFIG_DB holds **ACL_TABLE** and **ACL_RULE**; **AclOrch** consumes **ACL_TABLE_TABLE**, **ACL_TABLE_TYPE_TABLE**, and **ACL_RULE_TABLE** in APP_DB (names per `schema.h`) and programs **SAI_ACL_TABLE** / **SAI_ACL_ENTRY**.
+
+In many SONiC releases, **AclOrch** subscribes directly to CONFIG_DB **ACL_TABLE** and **ACL_RULE** tables without a separate manager daemon in the pipeline (the cfgmgr step may be a pass-through or absent). Some platform images include a dedicated **AclMgr** that pre-processes entries before writing to APP_DB; the data flow diagram reflects this image-specific variation.
+
+
+== ACL Database Tables
+
+=== CONFIG_DB Tables
+
+==== ACL_TABLE
+
+Defines an ACL stage, binding ports or control-plane, and references a table type.
+
+[cols="1,3"]
+|===
+| Key | `ACL_TABLE\|<table_name>`
+| Fields | `policy_desc`, `type` (L3, L2, CTRL_PLANE, ...), `stage` (`INGRESS` / `EGRESS`), `ports` / `services` binding lists per YANG
+|===
+
+==== ACL_RULE
+
+Rules under a table: match fields and actions (permit/deny, mirror, counter, policer references, etc.).
+
+[cols="1,3"]
+|===
+| Key | `ACL_RULE\|<table_name>\|<rule_name>`
+| Fields | Match keys (`SRC_IP`, `DST_IP`, `IP_PROTOCOL`, `L4_SRC_PORT`, ...), `PACKET_ACTION`, `MIRROR_INGRESS_ACTION` / `MIRROR_EGRESS_ACTION` where used
+|===
+
+
+=== APP_DB Tables
+
+==== ACL_TABLE_TYPE_TABLE
+
+Defines which match fields and actions a logical ACL type supports (orch and SAI capability alignment).
+
+==== ACL_TABLE_TABLE
+
+Application view of ACL tables bound to ports or control plane.
+
+==== ACL_RULE_TABLE
+
+Application view of expanded rules ready for **AclOrch**.
+
+
+=== STATE_DB Tables
+
+==== ACL_STAGE_CAPABILITY_TABLE
+
+Advertises which stages and bind points the ASIC supports.
+
+==== ACL_TABLE_TABLE / ACL_RULE_TABLE
+
+Operational mirror of programmed ACL objects for show / telemetry (per release).
+
+
+=== ASIC_DB (SAI Objects)
+
+See <<acl_sai_objects>>.
+
+
+== SWSS Components
+
+=== AclOrch
+
+Source: `sonic-swss/orchagent/aclorch.cpp`
+
+* Subscribes to: `ACL_TABLE_TABLE`, `ACL_TABLE_TYPE_TABLE`, `ACL_RULE_TABLE`
+* Resolves: port and LAG OIDs from **PortsOrch** / **LagOrch** for bind points
+* Creates: `SAI_ACL_TABLE`, `SAI_ACL_ENTRY`, optional `SAI_ACL_COUNTER` / policer objects
+* May coordinate with: **MirrorOrch** when rule actions reference mirror sessions
+
+
+[[acl_sai_objects]]
+== SAI Objects for ACL
+
+=== SAI_ACL_TABLE
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_ACL_TABLE`
+| Key attributes | Stage (`INGRESS`/`EGRESS`), bind point list (ports, LAGs, VLAN, RIF, switch), group size / field capacity
+|===
+
+=== SAI_ACL_ENTRY
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_ACL_ENTRY`
+| Key attributes | Priority, match fields (IP, L4, metadata, ...), action set (permit, deny, mirror, redirect, counter bind)
+|===
+
+=== SAI_ACL_COUNTER (optional)
+
+Bound to entries when `PACKET_ACTION` or orch requests counting.
+
+
+== Related: mirror sessions (optional)
+
+**Mirror** (SPAN / ERSPAN) often intersects ACL actions.
+
+* CONFIG_DB: **MIRROR_SESSION** (session type, source ports, destination IP/GRE, etc., per YANG)
+* APP_DB: mirror session tables as consumed by **MirrorOrch** (`mirrororch.cpp`)
+* SAI: `SAI_MIRROR_SESSION`, `SAI_SAMPLEPACKET` where sampling is used
+
+Mirror session object mapping (CONFIG_DB → MirrorOrch → SAI_MIRROR_SESSION) follows the same database pipeline pattern as other chapters in this book.
+
+
+== Object Relationship Visualizations
+
+=== ACL data flow
+
+[plantuml, acl-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+database "CONFIG_DB" as CDB {
+  [ACL_TABLE] as at
+  [ACL_RULE] as ar
+}
+
+rectangle "cfgmgr path\n(image-specific)" as MGR {
+}
+
+database "APP_DB" as ADB {
+  [ACL_TABLE_TABLE] as att
+  [ACL_RULE_TABLE] as art
+}
+
+rectangle "AclOrch" as AO
+rectangle "PortsOrch" as PO
+database "ASIC_DB" as ASIC {
+  [SAI_ACL_TABLE] as SAT
+  [SAI_ACL_ENTRY] as SAE
+}
+
+at -down-> MGR
+ar -down-> MGR
+MGR -down-> att
+MGR -down-> art
+att -down-> AO
+art -down-> AO
+PO ..> AO : port OIDs
+AO -down-> SAT
+AO -down-> SAE
+@enduml
+----
+
+
+=== Bind point dependency
+
+[plantuml, acl-bind, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+class "SAI_ACL_TABLE" as T
+class "SAI_PORT" as P
+class "SAI_LAG" as L
+class "SAI_VLAN" as V
+class "SAI_ROUTER_INTERFACE" as RIF
+class "switch (global)" as SW
+
+T --> P : port bind
+T --> L : LAG bind
+T --> V : VLAN bind
+T --> RIF : RIF bind
+T --> SW : switch bind
+@enduml
+----

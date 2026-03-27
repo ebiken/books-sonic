@@ -1,0 +1,182 @@
+= IPv4/IPv6 Routing, Nexthops, and ECMP Object Mapping in SWSS
+
+== Overview
+
+The routing plane programs longest-prefix match entries and their forwarding actions: simple IP nexthops, **ECMP** groups, and (on some platforms) class-based or fine-grained next-hop groups.
+
+**fpmsyncd** ingests routes from the Linux FIB (populated by FRR/BGP, static kernel routes, etc.) into APP_DB **ROUTE_TABLE**. **RouteOrch** resolves nexthops via **NhgOrch** / **NhgBaseOrch** patterns and creates **SAI_ROUTE_ENTRY**, **SAI_NEXT_HOP**, **SAI_NEXT_HOP_GROUP**, and **SAI_NEXT_HOP_GROUP_MEMBER** objects.
+
+Static routes from CONFIG_DB are translated into APP_DB route entries by the static route path (mgr + orch) for your image.
+
+**Tunnel nexthops** for VXLAN / VNet (EVPN Type-5, **VNET_ROUTE_TUNNEL_TABLE**) are covered in the VXLAN chapter; this chapter focuses on **IP** nexthops and ECMP.
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== Route Database Tables
+
+=== CONFIG_DB Tables
+
+==== STATIC_ROUTE
+
+Operator-defined static routes (prefix, nexthop, VRF, bfd profile references, etc., per YANG `sonic-static-route.yang`).
+
+
+=== APP_DB Tables
+
+==== ROUTE_TABLE
+
+[cols="1,3"]
+|===
+| Key | `ROUTE_TABLE:<vrf_name>:<prefix>` (vrf often `default`; prefix examples `10.1.0.0/24`, `2001:db8::/64`)
+| Fields | `nexthop`, `ifname`, `blackhole`, `protocol` / `fromprotocol`, ECMP lists (`nexthop#`, `ifname#`), segment routing weights where used
+|===
+
+==== NEXTHOP_GROUP_TABLE
+
+Application-level next-hop group definitions when the design uses explicit NHG keys (orchestrator-dependent).
+
+
+=== STATE_DB Tables
+
+==== ROUTE_TABLE
+
+Route installation and reconciliation status for telemetry and warm reboot.
+
+
+=== ASIC_DB (SAI Objects)
+
+See <<route_sai_objects>>.
+
+
+== SWSS Components
+
+=== fpmsyncd
+
+Source: `sonic-swss/fpmsyncd`
+
+Connects to FRR via the **FPM** (Forwarding Plane Manager) TCP socket.
+FRR installs routes into the Linux kernel FIB (via netlink); fpmsyncd receives the same route updates over the FPM channel and writes them into APP_DB **ROUTE_TABLE** entries.
+The FPM protocol is FRR-specific and distinct from the standard kernel netlink API used by other SWSS daemons.
+
+
+=== RouteOrch
+
+Source: `sonic-swss/orchagent/routeorch.cpp`
+
+* Subscribes to: `ROUTE_TABLE`, and overlay-specific tables (e.g. **VNET_ROUTE_TUNNEL_TABLE** -- see VXLAN chapter)
+* Resolves: nexthops to **SAI_NEXT_HOP** or **SAI_NEXT_HOP_GROUP** via **NeighOrch** / **NhgOrch**
+* Creates: `SAI_ROUTE_ENTRY` in the correct **SAI_VIRTUAL_ROUTER**
+
+
+=== NhgOrch / NhgBaseOrch
+
+Source: `sonic-swss/orchagent/nhgorch.cpp`, `nhgbaseorch.cpp`
+
+Manages ECMP and specialized next-hop group lifecycles, including warm reboot NHG index maps (**FC_TO_NHG_INDEX_MAP_TABLE** where applicable).
+
+
+[[route_sai_objects]]
+== SAI Objects for Routing
+
+=== SAI_ROUTE_ENTRY
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_ROUTE_ENTRY`
+| Key component | `sai_route_entry_t` -- `vr_id`, `destination` (prefix)
+| Key attributes |
+`SAI_ROUTE_ENTRY_ATTR_NEXT_HOP_ID` -- OID of **SAI_NEXT_HOP** or **SAI_NEXT_HOP_GROUP** +
+`SAI_ROUTE_ENTRY_ATTR_PACKET_ACTION` (`FORWARD`, `DROP`, ...)
+|===
+
+=== SAI_NEXT_HOP
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_NEXT_HOP`
+| Key attributes |
+`SAI_NEXT_HOP_ATTR_TYPE` (`IP`, `TUNNEL`, `MPLS`, ...) +
+`SAI_NEXT_HOP_ATTR_IP` / RIF / neighbor references per type
+|===
+
+For **TUNNEL** type nexthops used in VXLAN IRB, refer to the VXLAN object-mapping chapter.
+
+
+=== SAI_NEXT_HOP_GROUP
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_NEXT_HOP_GROUP`
+| Key attributes |
+`SAI_NEXT_HOP_GROUP_ATTR_TYPE` (`ECMP`, `FC`, ...) +
+`SAI_NEXT_HOP_GROUP_ATTR_NEXT_HOP_MEMBER_LIST`
+|===
+
+=== SAI_NEXT_HOP_GROUP_MEMBER
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_NEXT_HOP_GROUP_MEMBER`
+| Key attributes |
+`SAI_NEXT_HOP_GROUP_MEMBER_ATTR_NEXT_HOP_GROUP_ID` +
+`SAI_NEXT_HOP_GROUP_MEMBER_ATTR_NEXT_HOP_ID` +
+`SAI_NEXT_HOP_GROUP_MEMBER_ATTR_WEIGHT` (for WCMP / weighted ECMP where supported)
+|===
+
+
+== Object Relationship Visualizations
+
+=== Control-plane to ASIC
+
+[plantuml, route-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+rectangle "FRR / kernel FIB" as FIB
+rectangle "fpmsyncd" as FP
+database "APP_DB" as ADB {
+  [ROUTE_TABLE] as RT
+}
+rectangle "RouteOrch\nNhgOrch" as RO
+rectangle "NeighOrch" as NO
+database "ASIC_DB" as ASIC {
+  [SAI_ROUTE_ENTRY] as SRE
+  [SAI_NEXT_HOP_GROUP] as SNHG
+  [SAI_NEXT_HOP] as SNH
+}
+
+FIB -down-> FP
+FP -down-> RT
+RT -down-> RO
+RO ..> NO : resolve IP NH
+RO -down-> SRE
+RO -down-> SNHG
+RO -down-> SNH
+SRE -down-> SNHG : ECMP
+SRE -down-> SNH : single NH
+@enduml
+----
+
+
+=== ECMP structure
+
+[plantuml, route-ecmp, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+class "SAI_VIRTUAL_ROUTER" as VR
+class "SAI_ROUTE_ENTRY" as R
+class "SAI_NEXT_HOP_GROUP" as NHG
+class "SAI_NEXT_HOP_GROUP_MEMBER" as NHGM
+class "SAI_NEXT_HOP" as NH
+
+VR <-- R
+R --> NHG : ECMP case
+NHG o-- "1..*" NHGM
+NHGM --> NH
+@enduml
+----

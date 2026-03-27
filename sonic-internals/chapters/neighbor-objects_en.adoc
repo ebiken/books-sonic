@@ -1,0 +1,134 @@
+= Neighbor (ARP / NDP) Object Mapping in SWSS
+
+== Overview
+
+IPv4 ARP and IPv6 neighbor discovery resolve next-hop IP addresses to link-layer MAC addresses on a **router interface** (**SAI_ROUTER_INTERFACE**).
+The kernel maintains neighbor cache entries; **neighsyncd** mirrors them into APP_DB **NEIGH_TABLE**, and **NeighOrch** programs **SAI_NEIGHBOR_ENTRY** on the ASIC.
+
+Static neighbors may appear in CONFIG_DB on some deployments; dynamic learning is the common path.
+
+For **EVPN-learned remote neighbors** (EVPN Type-2 MAC/IP Advertisement routes), the programming path bypasses neighsyncd and goes through **FdbOrch** and **RouteOrch** as described in the VXLAN chapter. Those entries are programmed as tunnel-type forwarding entries, not as SAI_NEIGHBOR_ENTRY objects.
+
+....
+Kernel neigh --> neighsyncd --> APP_DB NEIGH_TABLE --> NeighOrch --> SAI_NEIGHBOR_ENTRY --> ASIC_DB
+....
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== Neighbor Database Tables
+
+=== CONFIG_DB Tables
+
+Static neighbor configuration (when used) is model-specific; many images rely on kernel-driven dynamic neighbors only. Consult the **NEIGH** / static neighbor YANG for your branch if present.
+
+
+=== APP_DB Tables
+
+==== NEIGH_TABLE
+
+[cols="1,3"]
+|===
+| Key | `NEIGH_TABLE:<rif_name>:<ip_address>` (rif_name examples: `Ethernet0`, `Vlan100`, `PortChannel1`)
+| Fields | `neigh` (MAC address), `family` (`IPv4` / `IPv6`), `vrf` (optional / encoded in key on some releases)
+|===
+
+Example:
+
+[source]
+----
+NEIGH_TABLE:Vlan100:10.0.0.2
+  "neigh": "00:11:22:33:44:55"
+  "family": "IPv4"
+----
+
+
+=== STATE_DB Tables
+
+==== NEIGH_RESTORE_TABLE / reconciliation tables
+
+Warm reboot and reconciliation may use STATE_DB neighbor-related tables; exact names vary by release.
+
+
+=== ASIC_DB (SAI Objects)
+
+See <<neigh_sai_objects>>.
+
+
+== SWSS Components
+
+=== neighsyncd
+
+Source: `sonic-swss/neighsyncd`
+
+Listens to Linux netlink neighbor notifications and updates **NEIGH_TABLE** in APP_DB (SET/DEL) to track the kernel view of resolved neighbors.
+
+
+=== NeighOrch
+
+Source: `sonic-swss/orchagent/neighorch.cpp`
+
+* Subscribes to: `NEIGH_TABLE` in APP_DB
+* Requires: existing **SAI_ROUTER_INTERFACE** for the interface in the key (from **IntfsOrch**)
+* Creates/updates/deletes: `SAI_NEIGHBOR_ENTRY` for each resolved IP on that RIF
+* Interacts with: **RouteOrch** (nexthop resolution for connected and indirect routes)
+
+
+[[neigh_sai_objects]]
+== SAI Objects for Neighbors
+
+=== SAI_NEIGHBOR_ENTRY
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_NEIGHBOR_ENTRY`
+| Key component | `sai_neighbor_entry_t` -- `switch_id`, `rif_id` (**SAI_ROUTER_INTERFACE** OID), `ip_address`
+| Key attributes |
+`SAI_NEIGHBOR_ENTRY_ATTR_DST_MAC_ADDRESS` +
+`SAI_NEIGHBOR_ENTRY_ATTR_NO_HOST_ROUTE` (where used) +
+Encapsulation / metadata for overlay scenarios where supported
+|===
+
+
+== Object Relationship Visualizations
+
+=== Kernel to ASIC path
+
+[plantuml, neigh-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+rectangle "Linux\nneighbor table" as K
+rectangle "neighsyncd" as NS
+database "APP_DB" as ADB {
+  [NEIGH_TABLE] as NT
+}
+rectangle "NeighOrch" as NO
+rectangle "IntfsOrch\n(SAI_ROUTER_INTERFACE)" as IO
+rectangle "ASIC_DB\nSAI_NEIGHBOR_ENTRY" as SN
+
+K -down-> NS : netlink
+NS -down-> NT
+NT -down-> NO
+IO ..> NO : RIF must exist
+NO -down-> SN
+@enduml
+----
+
+
+=== RIF dependency
+
+[plantuml, neigh-rif-dep, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+class "SAI_ROUTER_INTERFACE" as RIF
+class "SAI_NEIGHBOR_ENTRY" as NE
+
+RIF <-- NE : rif_id in key
+note right of NE : IP -> MAC on this RIF
+@enduml
+----

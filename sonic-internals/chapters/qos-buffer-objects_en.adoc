@@ -1,0 +1,210 @@
+= QoS and Buffer Object Mapping in SWSS
+
+== Overview
+
+Quality of Service maps traffic classes to queues, schedulers, and WRED profiles; **buffer** configuration reserves ingress priority groups and egress queues per port.
+
+CONFIG_DB holds profiles and maps (**DSCP_TO_TC_MAP**, **PORT_QOS_MAP**, **BUFFER_QUEUE**, ...). **QosMgr** / **BufferMgr** (cfgmgr) push APP_DB tables consumed by **QosOrch** and **BufferOrch**, which program **SAI_QOS_MAP**, **SAI_QUEUE**, **SAI_SCHEDULER**, **SAI_WRED**, and **SAI_BUFFER_*** objects.
+
+This chapter groups QoS and buffer planes because both attach to **SAI_PORT** OIDs created by **PortsOrch**.
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== QoS and Buffer Database Tables
+
+=== CONFIG_DB Tables (representative)
+
+QoS and buffer tables are numerous; typical families include:
+
+[cols="1,2"]
+|===
+| Area | CONFIG_DB tables (YANG-driven)
+| Maps | `DSCP_TO_TC_MAP`, `DOT1P_TO_TC_MAP`, `TC_TO_QUEUE_MAP`, `TC_TO_PRIORITY_GROUP_MAP`, `MAP_PFC_PRIORITY_TO_QUEUE`, `PFC_PRIORITY_TO_PRIORITY_GROUP_MAP`, `TC_TO_DOT1P_MAP`
+| Profiles | `QUEUE`, `SCHEDULER`, `WRED_PROFILE`, `PORT_QOS_MAP`
+| Buffer | `BUFFER_POOL`, `BUFFER_PROFILE`, `BUFFER_PG`, `BUFFER_QUEUE`, `BUFFER_PORT_INGRESS_PROFILE_LIST`, `BUFFER_PORT_EGRESS_PROFILE_LIST`
+|===
+
+Exact leaves and table names are generated into `cfg_schema.h` from sonic-yang-models for your branch.
+
+
+=== APP_DB Tables
+
+Per `schema.h`, orch consumes tables such as:
+
+[cols="1,2"]
+|===
+| Macro / name | Purpose
+| `DSCP_TO_TC_MAP_TABLE` | DSCP -> traffic class
+| `TC_TO_QUEUE_MAP_TABLE` | TC -> egress queue index
+| `TC_TO_PRIORITY_GROUP_MAP_TABLE` | TC -> ingress PG
+| `QUEUE_TABLE` | Queue parameters bound to port
+| `SCHEDULER_TABLE` | Scheduler profiles
+| `WRED_PROFILE_TABLE` | Drop profiles
+| `PORT_QOS_MAP_TABLE` | Attach maps and profiles to ports
+| `BUFFER_POOL_TABLE` | Shared headroom pools
+| `BUFFER_PROFILE_TABLE` | PG/queue buffer sizes
+| `BUFFER_PG_TABLE` | Ingress PG per port
+| `BUFFER_QUEUE_TABLE` | Egress queue buffer per port
+| `BUFFER_PORT_INGRESS_PROFILE_LIST_TABLE` | Ingress profile list on port
+| `BUFFER_PORT_EGRESS_PROFILE_LIST_TABLE` | Egress profile list on port
+|===
+
+
+=== STATE_DB Tables
+
+==== QUEUE_COUNTER_CAPABILITIES / PORT_COUNTER_CAPABILITIES
+
+Expose which counters the ASIC exposes for queues and ports.
+
+
+=== ASIC_DB (SAI Objects)
+
+See <<qos_sai_objects>>.
+
+
+== SWSS Components
+
+=== QosMgr
+
+Source: `sonic-swss/cfgmgr/qosmgr.cpp`
+
+Translates CONFIG_DB QoS maps and port attachments into APP_DB **QOS**-family tables.
+
+
+=== BufferMgr
+
+Source: `sonic-swss/cfgmgr/buffermgr*.cpp` (platform variants)
+
+Computes or copies buffer profiles into APP_DB **BUFFER_*** tables.
+
+
+=== QosOrch
+
+Source: `sonic-swss/orchagent/qosorch.cpp`
+
+* Subscribes to: QoS-related APP_DB tables listed above
+* Creates: `SAI_QOS_MAP`, `SAI_QUEUE`, `SAI_SCHEDULER`, `SAI_WRED`, and binds them to **SAI_PORT** via appropriate SAI attributes
+* Orders work relative to **PortsOrch** so port OIDs exist before queue binding
+
+
+=== BufferOrch
+
+Source: `sonic-swss/orchagent/bufferorch.cpp`
+
+* Subscribes to: `BUFFER_POOL_TABLE`, `BUFFER_PROFILE_TABLE`, `BUFFER_PG_TABLE`, `BUFFER_QUEUE_TABLE`, ingress/egress profile list tables
+* Creates: `SAI_BUFFER_POOL`, `SAI_BUFFER_PROFILE`, ingress priority groups, egress queue buffer profiles
+* Coordinates with: **PortsOrch** for port-level buffer graphs
+
+
+[[qos_sai_objects]]
+== SAI Objects for QoS and Buffer
+
+=== SAI_QOS_MAP
+
+Multiple map types (DSCP->TC, TC->queue, dot1p->TC, ...) distinguished by `SAI_QOS_MAP_ATTR_TYPE`.
+
+=== SAI_QUEUE
+
+Egress queues on a **SAI_PORT**; attributes reference schedulers and buffer profiles.
+
+=== SAI_SCHEDULER
+
+Scheduling algorithm and bandwidth/shape parameters attached to queues or hierarchy nodes.
+
+=== SAI_WRED
+
+Weighted RED (Random Early Detection) drop parameters attached to queues where enabled.
+Thresholds and drop probabilities are configured independently for green, yellow, and red traffic colors.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_WRED`
+| Key attributes |
+`SAI_WRED_ATTR_GREEN_ENABLE` / `SAI_WRED_ATTR_YELLOW_ENABLE` / `SAI_WRED_ATTR_RED_ENABLE` +
+`SAI_WRED_ATTR_GREEN_MIN_THRESHOLD` / `SAI_WRED_ATTR_GREEN_MAX_THRESHOLD` (bytes) +
+`SAI_WRED_ATTR_YELLOW_MIN_THRESHOLD` / `SAI_WRED_ATTR_YELLOW_MAX_THRESHOLD` +
+`SAI_WRED_ATTR_RED_MIN_THRESHOLD` / `SAI_WRED_ATTR_RED_MAX_THRESHOLD` +
+`SAI_WRED_ATTR_GREEN_DROP_PROBABILITY` / `SAI_WRED_ATTR_YELLOW_DROP_PROBABILITY` / `SAI_WRED_ATTR_RED_DROP_PROBABILITY` (0–100%) +
+`SAI_WRED_ATTR_WEIGHT` (exponential moving average weight for queue depth)
+|===
+
+=== SAI_BUFFER_POOL / SAI_BUFFER_PROFILE / ingress PG
+
+Buffer pool sizing, per-PG and per-queue profiles for lossless / lossy modes (PFC-related maps interact with **PFC_WD** features on some platforms).
+
+
+== Dependency graph (conceptual)
+
+Maps are applied **before** queue scheduling in the logical pipeline:
+
+....
+Classifier fields (DSCP/dot1p) --> QOS_MAP --> TC --> queue index + PG
+--> SCHEDULER / WRED on queue --> SAI_QUEUE on SAI_PORT
+....
+
+Buffer **PG** configuration must be consistent with **PFC** and cable/buffer tuning (**CABLE_LENGTH** in CONFIG_DB) on lossless designs.
+
+
+== Object Relationship Visualizations
+
+=== QoS data flow
+
+[plantuml, qos-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+database "CONFIG_DB" as CDB {
+  [DSCP_TO_TC_MAP] as dm
+  [PORT_QOS_MAP] as pqm
+}
+
+rectangle "QosMgr" as QM
+database "APP_DB" as ADB {
+  [DSCP_TO_TC_MAP_TABLE] as dmt
+  [PORT_QOS_MAP_TABLE] as pqmt
+}
+
+rectangle "QosOrch" as QO
+rectangle "PortsOrch" as PO
+database "ASIC_DB" as ASIC {
+  [SAI_QOS_MAP] as SQM
+  [SAI_QUEUE] as SQ
+}
+
+dm -down-> QM
+pqm -down-> QM
+QM -down-> dmt
+QM -down-> pqmt
+dmt -down-> QO
+pqmt -down-> QO
+PO ..> QO : SAI_PORT OID
+QO -down-> SQM
+QO -down-> SQ
+@enduml
+----
+
+
+=== Buffer + port
+
+[plantuml, buffer-port, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "BufferMgr" as BM
+database "APP_DB\nBUFFER_*" as BT
+rectangle "BufferOrch" as BO
+rectangle "SAI_PORT" as SP
+rectangle "SAI_BUFFER_POOL" as BP
+rectangle "Ingress PG /\nEgress queue profile" as PG
+
+BM -down-> BT
+BT -down-> BO
+BO -down-> BP
+BO -down-> PG
+SP <-- PG : binds to port
+@enduml
+----

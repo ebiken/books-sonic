@@ -1,0 +1,260 @@
+= Bridge, VLAN, and Local FDB Object Mapping in SWSS
+
+== Overview
+
+Layer-2 switching in SONiC uses a single **1Q bridge** (`SAI_BRIDGE_TYPE_1Q`) on the ASIC: **SAI_BRIDGE**, **SAI_VLAN**, **SAI_VLAN_MEMBER**, **SAI_BRIDGE_PORT**, and **SAI_FDB_ENTRY** for MAC learning and static MAC programming.
+
+User VLANs and port memberships are configured in CONFIG_DB; **VlanOrch** and **FdbOrch** program SAI. Locally learned MACs arrive from the Linux FDB via **fdbsyncd** into APP_DB **FDB_TABLE**.
+
+For **remote** MACs over VXLAN (EVPN Type-2), see the VXLAN chapter (**VXLAN_FDB_TABLE**, tunnel **SAI_BRIDGE_PORT**).
+
+....
+CONFIG_DB --> VlanMgr --> APP_DB --> VlanOrch / FdbOrch --> SAI --> ASIC_DB
+fdbsyncd --> APP_DB FDB_TABLE --> FdbOrch
+....
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== VLAN and FDB Database Tables
+
+=== CONFIG_DB Tables
+
+==== VLAN
+
+Defines VLAN IDs (SVI names) present on the switch.
+
+[cols="1,3"]
+|===
+| Key | `VLAN\|<Vlan_name>` (e.g. `Vlan100`)
+| Fields | `vlanid`, `description`, `dhcp_servers`, `members` (deprecated in favor of **VLAN_MEMBER** on many images)
+|===
+
+==== VLAN_MEMBER
+
+802.1Q membership of a port or LAG in a VLAN (tagged or untagged).
+
+[cols="1,3"]
+|===
+| Key | `VLAN_MEMBER\|<Vlan_name>\|<port_name>`
+| Fields | `tagging_mode` -- `tagged` or `untagged`
+|===
+
+==== FDB
+
+Static MAC entries configured by the operator (optional; dynamic entries typically come from **fdbsyncd**).
+
+[cols="1,3"]
+|===
+| Key | `FDB\|<Vlan_name>\|<MAC_address>`
+| Fields | `port`, `type` (`static`), `allow_mac_move` where supported
+|===
+
+
+=== APP_DB Tables
+
+==== VLAN_TABLE
+
+[cols="1,3"]
+|===
+| Key | `VLAN_TABLE:<Vlan_name>`
+| Fields | `vlanid` and orch-internal state
+|===
+
+==== VLAN_MEMBER_TABLE
+
+[cols="1,3"]
+|===
+| Key | `VLAN_MEMBER_TABLE:<Vlan_name>:<port_name>`
+| Fields | `tagging_mode`
+|===
+
+==== FDB_TABLE
+
+Dynamic and static MAC programming toward the ASIC.
+
+[cols="1,3"]
+|===
+| Key | `FDB_TABLE:<Vlan_name>:<mac_address>`
+| Fields | `port`, `type` (`dynamic` / `static`), `bridge_port_id` (internal reference where used)
+|===
+
+
+=== STATE_DB Tables
+
+==== VLAN_TABLE / VLAN_MEMBER_TABLE
+
+Operational confirmation of programmed VLAN objects.
+
+==== FDB_TABLE
+
+[cols="1,3"]
+|===
+| Key | `FDB_TABLE\|<Vlan_name>-<mac_address>` (format may vary by release)
+| Fields | Learned MAC metadata for telemetry and show commands
+|===
+
+NOTE: The STATE_DB FDB key uses a **dash** separator between VLAN name and MAC address (`Vlan100-aa:bb:cc:dd:ee:ff`), while APP_DB uses a **colon** separator (`FDB_TABLE:Vlan100:aa:bb:cc:dd:ee:ff`). This is an intentional formatting difference between the two databases; the exact format may vary by release.
+
+
+=== ASIC_DB (SAI Objects)
+
+Detailed in <<vlan_sai_objects>>.
+
+
+== SWSS Components
+
+=== VlanMgr
+
+Source: `sonic-swss/cfgmgr/vlanmgr.cpp`
+
+Subscribes to CONFIG_DB **VLAN** and **VLAN_MEMBER**, writes **VLAN_TABLE** and **VLAN_MEMBER_TABLE** in APP_DB, and configures Linux bridge/VLAN netdevs as needed.
+
+
+=== fdbsyncd
+
+Source: `sonic-swss/fdbsyncd`
+
+Synchronizes the Linux bridge FDB into APP_DB **FDB_TABLE** for **FdbOrch** to mirror into hardware.
+
+
+=== VlanOrch
+
+Source: `sonic-swss/orchagent/vlanorch.cpp`
+
+* Subscribes to: `VLAN_TABLE`, `VLAN_MEMBER_TABLE`
+* Creates: `SAI_VLAN`, `SAI_VLAN_MEMBER`, `SAI_BRIDGE_PORT` (type **PORT** / **LAG** attachment to bridge)
+* Depends on: **PortsOrch** / **LagOrch** for underlying port OIDs
+
+
+=== FdbOrch
+
+Source: `sonic-swss/orchagent/fdborch.cpp`
+
+* Subscribes to: `FDB_TABLE` (local), and **VXLAN_FDB_TABLE** for overlay (VXLAN chapter)
+* Creates/updates: `SAI_FDB_ENTRY` for local and remote MACs
+* For VXLAN remote entries: creates tunnel-type **SAI_BRIDGE_PORT** as described in the VXLAN chapter
+
+
+[[vlan_sai_objects]]
+== SAI Objects for VLAN and Local FDB
+
+=== SAI_BRIDGE
+
+Default 802.1Q bridge instance (switch-wide), created during switch init.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_BRIDGE`
+| Key attributes | `SAI_BRIDGE_ATTR_TYPE` = `SAI_BRIDGE_TYPE_1Q` (standard 802.1Q bridge; distinct from `SAI_BRIDGE_TYPE_1D` isolated bridge instances)
+|===
+
+=== SAI_VLAN
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_VLAN`
+| Key attributes | `SAI_VLAN_ATTR_VLAN_ID`
+|===
+
+=== SAI_BRIDGE_PORT
+
+Attachment of a port, LAG, or tunnel to the bridge.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_BRIDGE_PORT`
+| Key attributes |
+`SAI_BRIDGE_PORT_ATTR_BRIDGE_ID` +
+`SAI_BRIDGE_PORT_ATTR_TYPE` (`PORT`, `TUNNEL`, ...) +
+`SAI_BRIDGE_PORT_ATTR_PORT_ID` or tunnel ID per type
+|===
+
+=== SAI_VLAN_MEMBER
+
+Binds a **SAI_BRIDGE_PORT** to a **SAI_VLAN** with a tagging mode.
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_VLAN_MEMBER`
+| Key attributes |
+`SAI_VLAN_MEMBER_ATTR_VLAN_ID` +
+`SAI_VLAN_MEMBER_ATTR_BRIDGE_PORT_ID` +
+`SAI_VLAN_MEMBER_ATTR_VLAN_TAGGING_MODE`
+|===
+
+=== SAI_FDB_ENTRY
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_FDB_ENTRY`
+| Key component | `sai_fdb_entry_t` (MAC + bridge type + VLAN or bridge id per SAI definition)
+| Attributes | `SAI_FDB_ENTRY_ATTR_TYPE`, `SAI_FDB_ENTRY_ATTR_BRIDGE_PORT_ID`, packet action
+|===
+
+
+== Object Relationship Visualizations
+
+=== Data flow: VLAN CONFIG_DB to ASIC_DB
+
+[plantuml, vlan-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+database "CONFIG_DB" as CDB {
+  [VLAN] as cv
+  [VLAN_MEMBER] as cvm
+}
+
+rectangle "VlanMgr" as VM {
+}
+
+database "APP_DB" as ADB {
+  [VLAN_TABLE] as vt
+  [VLAN_MEMBER_TABLE] as vmt
+}
+
+rectangle "orchagent" as ORCH {
+  [VlanOrch] as vo
+}
+
+database "ASIC_DB" as ASIC {
+  [SAI_VLAN] as SV
+  [SAI_VLAN_MEMBER] as SVM
+  [SAI_BRIDGE_PORT] as SBP
+}
+
+cv -down-> VM
+cvm -down-> VM
+VM -down-> vt
+VM -down-> vmt
+vt -down-> vo
+vmt -down-> vo
+vo -down-> SV
+vo -down-> SVM
+vo -down-> SBP
+@enduml
+----
+
+
+=== Local FDB path
+
+[plantuml, fdb-local-flow, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "Linux bridge FDB" as K
+rectangle "fdbsyncd" as FS
+database "APP_DB\nFDB_TABLE" as FT
+rectangle "FdbOrch" as FO
+rectangle "ASIC_DB\nSAI_FDB_ENTRY" as SF
+
+K -down-> FS : netlink
+FS -down-> FT
+FT -down-> FO
+FO -down-> SF
+@enduml
+----

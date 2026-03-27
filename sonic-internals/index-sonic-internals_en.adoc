@@ -5,4 +5,13 @@
 :sectnums:
 :imagesdir: images
 
+include::chapters/introduction_en.adoc[leveloffset=+1]
+include::chapters/port-objects_en.adoc[leveloffset=+1]
+include::chapters/lag-objects_en.adoc[leveloffset=+1]
+include::chapters/vlan-bridge-objects_en.adoc[leveloffset=+1]
+include::chapters/rif-vrf-objects_en.adoc[leveloffset=+1]
+include::chapters/neighbor-objects_en.adoc[leveloffset=+1]
+include::chapters/route-objects_en.adoc[leveloffset=+1]
+include::chapters/acl-objects_en.adoc[leveloffset=+1]
+include::chapters/qos-buffer-objects_en.adoc[leveloffset=+1]
 include::chapters/vxlan-objects_en.adoc[leveloffset=+1]

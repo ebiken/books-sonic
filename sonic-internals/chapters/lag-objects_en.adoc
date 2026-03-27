@@ -1,0 +1,203 @@
+= LAG (Port Channel) Object Mapping in SWSS
+
+== Overview
+
+Link Aggregation Groups (LAGs) in SONiC are represented as **PortChannel** interfaces in configuration.
+**teamd** (via **teamsyncd**) drives the Linux teaming driver; **LagOrch** programs **SAI_LAG** and **SAI_LAG_MEMBER** so the ASIC treats member ports as one logical aggregator.
+
+....
+CONFIG_DB --> teamd / teamsyncd --> APP_DB --> LagOrch --> SAI API --> ASIC_DB
+....
+
+Downstream, **VlanOrch** and **IntfsOrch** attach VLAN members and router interfaces to the LAG logical port, analogous to a physical **Ethernet** port.
+
+Macro names follow `sonic-swss-common` (`schema.h`).
+
+
+== LAG-Related Database Tables
+
+=== CONFIG_DB Tables
+
+==== PORTCHANNEL
+
+Defines the aggregate interface (name, minimum links, fallback, etc., per YANG `sonic-portchannel.yang`).
+
+[cols="1,3"]
+|===
+| Key | `PORTCHANNEL\|<name>` (e.g. `PortChannel0001`)
+| Fields | `admin_status`, `min_links`, `mtu`, `lacp_key`, `fast_rate`, and other profile fields as defined by the YANG model
+|===
+
+==== PORTCHANNEL_MEMBER
+
+Binds physical **Ethernet** ports to a **PORTCHANNEL**.
+
+[cols="1,3"]
+|===
+| Key | `PORTCHANNEL_MEMBER\|<lag_name>\|<EthernetN>` (three-part key: table, LAG name, member port)
+| Fields | `NULL` or empty value set (presence of key defines membership)
+|===
+
+==== PORTCHANNEL_INTERFACE
+
+L3 IPv4/IPv6 addresses on the LAG (same pattern as **INTERFACE** on Ethernet).
+
+[cols="1,3"]
+|===
+| Key | `PORTCHANNEL_INTERFACE\|<lag_name>\|<ip_prefix>`
+| Fields | Address family, `nat_zone`, `mpls`, `multicast`, `proxy_arp`, and related leaves per YANG
+|===
+
+
+=== APP_DB Tables
+
+==== LAG_TABLE
+
+Logical LAG object consumed by **LagOrch**.
+
+[cols="1,3"]
+|===
+| Key | `LAG_TABLE:<lag_name>`
+| Fields | `admin_status`, `mtu`, `mac` (if set), and orch-internal fields
+|===
+
+==== LAG_MEMBER_TABLE
+
+Membership of physical ports in the LAG.
+
+[cols="1,3"]
+|===
+| Key | `LAG_MEMBER_TABLE:<lag_name>:<member_port>`
+| Fields | `status` (orch / sync state)
+|===
+
+
+=== STATE_DB Tables
+
+==== LAG_TABLE
+
+Runtime LAG state (oper status, member distribution) as published by SWSS.
+
+[cols="1,3"]
+|===
+| Key | `LAG_TABLE\|<lag_name>`
+| Fields | Platform-dependent operational fields
+|===
+
+
+=== ASIC_DB (SAI Objects)
+
+LAG-related SAI objects are described in <<lag_sai_objects>>.
+
+
+== SWSS Components
+
+=== teamsyncd / teamd
+
+Source: `sonic-swss/teamsyncd`, Linux **teamd**
+
+Maintains the kernel **team** device, LACP state machines, and translates operational membership into APP_DB **LAG_MEMBER_TABLE** updates as required by the design of the image.
+
+
+=== LagOrch
+
+Source: `sonic-swss/orchagent/lagorch.cpp`
+
+* Subscribes to: `LAG_TABLE`, `LAG_MEMBER_TABLE` in APP_DB
+* Creates: `SAI_LAG`, `SAI_LAG_MEMBER` binding each **SAI_PORT** member to the LAG
+* Interacts with: **PortsOrch** (member port admin/state), **VlanOrch** / **IntfsOrch** (LAG used like a port for VLAN member or RIF)
+
+
+[[lag_sai_objects]]
+== SAI Objects for LAG
+
+=== SAI_LAG
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_LAG`
+| Key attributes | `SAI_LAG_ATTR_PORT_LIST` (derived from members), admin/oper semantics as supported
+|===
+
+=== SAI_LAG_MEMBER
+
+[cols="1,3"]
+|===
+| Type | `SAI_OBJECT_TYPE_LAG_MEMBER`
+| Key attributes |
+`SAI_LAG_MEMBER_ATTR_LAG_ID` -- Parent LAG OID +
+`SAI_LAG_MEMBER_ATTR_PORT_ID` -- Member **SAI_PORT** OID
+|===
+
+The LAG presents a logical port to **SAI_BRIDGE_PORT** (VLAN) and **SAI_ROUTER_INTERFACE** (L3) orchestration.
+
+
+== Object Relationship Visualizations
+
+=== Data flow: CONFIG_DB to ASIC_DB
+
+[plantuml, lag-dataflow, png]
+----
+@startuml
+skinparam defaultFontSize 11
+skinparam databaseBackgroundColor #E8F5E9
+
+database "CONFIG_DB" as CDB {
+  [PORTCHANNEL] as pc
+  [PORTCHANNEL_MEMBER] as pcm
+}
+
+rectangle "teamd / teamsyncd" as TM {
+}
+
+database "APP_DB" as ADB {
+  [LAG_TABLE] as lt
+  [LAG_MEMBER_TABLE] as lmt
+}
+
+rectangle "orchagent" as ORCH {
+  [LagOrch] as lo
+}
+
+database "ASIC_DB" as ASICDB {
+  [SAI_LAG] as sl
+  [SAI_LAG_MEMBER] as slm
+}
+
+pc -down-> TM
+pcm -down-> TM
+TM -down-> lt
+TM -down-> lmt
+lt -down-> lo
+lmt -down-> lo
+lo -down-> sl
+lo -down-> slm
+@enduml
+----
+
+
+=== LAG to downstream L2/L3
+
+[plantuml, lag-downstream, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "CONFIG_DB" as CFG {
+  [PORTCHANNEL_MEMBER\nEthernet0,1 -> PC1] as M
+  [VLAN_MEMBER\nVlan10|PortChannel1] as VM
+}
+
+rectangle "SAI" as SAI {
+  [SAI_LAG] as LAG
+  [SAI_LAG_MEMBER] as LM
+  [SAI_BRIDGE_PORT] as BP
+  [SAI_VLAN_MEMBER] as VMem
+}
+
+M ..> LAG : LagOrch
+M ..> LM
+VM ..> VMem : VlanOrch\nbridge port on LAG
+LAG -down-> BP
+@enduml
+----

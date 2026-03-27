@@ -1,0 +1,137 @@
+= Introduction
+
+== What This Book Covers
+
+This book documents how SONiC network operating system objects are represented across its internal databases and how configuration flows from user intent to hardware programming.
+Each chapter maps a specific feature domain — physical ports, LAGs, VLANs, router interfaces, neighbors, routes, ACLs, QoS/buffer, and VXLAN — by tracing the full pipeline from CONFIG_DB through SWSS to the ASIC via SAI.
+
+The intended audience is engineers working on SONiC platform development, feature integration, or debugging who need a precise reference for object lifecycles and cross-component dependencies.
+
+
+== SONiC Architecture Overview
+
+SONiC uses a **database-driven** architecture where all switch state is stored in Redis databases and services communicate by reading and writing these databases rather than calling each other directly.
+
+....
+User / CLI / BGP
+      |
+      v
+  CONFIG_DB          <-- persistent user intent (JSON/YANG-validated)
+      |
+  Manager daemons    <-- cfgmgr: validate, compute, program kernel
+      |
+   APP_DB            <-- application state consumed by orchagent
+      |
+  Orchestration      <-- orchagent: resolve dependencies, call SAI API
+  agents (orch)
+      |
+   SAI API           <-- Switch Abstraction Interface
+      |
+   ASIC_DB           <-- SAI object state written by syncd
+      |
+   Hardware ASIC
+....
+
+=== Database Roles
+
+[cols="1,3"]
+|===
+| Database | Purpose
+| **CONFIG_DB** | Persistent operator configuration. Written by CLI, management agents, or configuration replay. Keys survive reboot (stored on disk).
+| **APP_DB** | Application-layer state. Written by manager daemons and read by orchagent. Represents the intended runtime state before hardware programming.
+| **STATE_DB** | Operational and runtime state. Written by orch and sync daemons. Read by show commands, telemetry, and warm reboot reconciliation.
+| **ASIC_DB** | SAI object state as programmed into hardware. Written by orchagent via syncd. Used for debugging and warm reboot.
+|===
+
+=== Redis Key Format
+
+All Redis keys in SONiC follow the pattern:
+
+....
+TABLE_NAME|key_field1|key_field2
+....
+
+The pipe character (`|`) separates the table name from the key fields.
+Multi-part keys (e.g., `VLAN_MEMBER|Vlan100|Ethernet0`) use additional pipe-separated segments.
+APP_DB tables use a colon separator (`TABLE_NAME:key`) instead of the pipe character.
+
+Example CONFIG_DB entry:
+
+[source]
+----
+PORT|Ethernet0
+  "admin_status": "up"
+  "speed": "100000"
+----
+
+Example APP_DB entry:
+
+[source]
+----
+PORT_TABLE:Ethernet0
+  "admin_status": "up"
+  "speed": "100000"
+----
+
+
+=== Manager Daemons vs Orchestration Agents
+
+SONiC SWSS (Switch State Service) has two tiers of processing:
+
+**Manager daemons** (cfgmgr, e.g., `PortMgr`, `VlanMgr`, `IntfMgr`):
+
+* Subscribe to CONFIG_DB tables
+* Validate and translate configuration
+* Program Linux kernel (netdev, VRF devices, bridge interfaces, etc.)
+* Write corresponding entries into APP_DB
+
+**Orchestration agents** (orch, e.g., `PortsOrch`, `VlanOrch`, `RouteOrch`):
+
+* Subscribe to APP_DB tables
+* Resolve cross-object dependencies (e.g., wait for port OID before creating VLAN member)
+* Call SAI API to program hardware
+* Write operational state to STATE_DB and ASIC_DB
+
+This two-tier design allows the manager layer to handle Linux kernel state independently of hardware programming, and enables warm reboot by replaying APP_DB without re-running configuration parsing.
+
+
+=== SAI (Switch Abstraction Interface)
+
+SAI provides a vendor-neutral C API for programming network ASICs.
+Objects are identified by **OIDs** (Object Identifiers) — opaque 64-bit handles returned by SAI when objects are created.
+SONiC stores these OIDs in ASIC_DB under keys like:
+
+....
+ASIC_STATE:SAI_OBJECT_TYPE_PORT:oid:0x1000000000001
+....
+
+SAI objects reference each other by OID (e.g., a `SAI_VLAN_MEMBER` holds the OID of its `SAI_BRIDGE_PORT`).
+SONiC's orchagent tracks these OID relationships to correctly order creation and deletion.
+
+
+== Chapter Overview
+
+The chapters follow the natural dependency order from physical hardware upward:
+
+[cols="1,3"]
+|===
+| Chapter | Coverage
+| **Physical Port** | Physical Ethernet port configuration, `PortsOrch`, `SAI_PORT`
+| **LAG (Port Channel)** | Link aggregation, `teamd`/`teamsyncd`, `LagOrch`, `SAI_LAG`/`SAI_LAG_MEMBER`
+| **Bridge, VLAN, and Local FDB** | Layer-2 switching, `VlanOrch`, `FdbOrch`, `SAI_VLAN`/`SAI_BRIDGE_PORT`/`SAI_FDB_ENTRY`
+| **Router Interface and VRF** | L3 interface and routing table isolation, `IntfsOrch`, `VrfOrch`, `SAI_ROUTER_INTERFACE`/`SAI_VIRTUAL_ROUTER`
+| **Neighbor (ARP/NDP)** | Neighbor resolution, `neighsyncd`, `NeighOrch`, `SAI_NEIGHBOR_ENTRY`
+| **IPv4/IPv6 Routing and ECMP** | FIB programming, `fpmsyncd`, `RouteOrch`, `SAI_ROUTE_ENTRY`/`SAI_NEXT_HOP`/`SAI_NEXT_HOP_GROUP`
+| **ACL** | Access control lists, `AclOrch`, `SAI_ACL_TABLE`/`SAI_ACL_ENTRY`
+| **QoS and Buffer** | Traffic classification, scheduling, and buffer management, `QosOrch`, `BufferOrch`
+| **VXLAN** | Overlay encapsulation, EVPN L2/L3, `VxlanOrch`, `VNetOrch`, `SAI_TUNNEL`
+|===
+
+
+== Conventions Used in This Book
+
+* **Bold** names (e.g., **PortsOrch**, **CONFIG_DB**) refer to specific SONiC components, daemons, or databases.
+* `monospace` names (e.g., `PORT_TABLE`, `SAI_PORT_ATTR_SPEED`) refer to exact table names, field names, or SAI constant names.
+* Macro and table names follow `sonic-swss-common` (`schema.h`) unless otherwise noted.
+* SAI constant names follow the `saimetadata.h` / SAI upstream headers.
+* Database schema details are illustrative; exact field names and sets may vary by SONiC branch and YANG model version. Always consult the YANG models for your specific branch.
