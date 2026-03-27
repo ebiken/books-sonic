@@ -1,0 +1,57 @@
+= Neighbors, routes, and next hops
+
+== Overview
+
+The IPv4/IPv6 control plane programs **adjacencies** and **prefix routes**. **Next hop** and **next hop group** OIDs express unicast forwarding actions (IP NH, tunnel NH, NHG/ECMP members).
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_NEIGHBOR_ENTRY` (keyed)
+* `SAI_OBJECT_TYPE_ROUTE_ENTRY` (keyed)
+* `SAI_OBJECT_TYPE_NEXT_HOP`
+* `SAI_OBJECT_TYPE_NEXT_HOP_GROUP`, `SAI_OBJECT_TYPE_NEXT_HOP_GROUP_MEMBER`
+* `SAI_OBJECT_TYPE_NEXT_HOP_GROUP_MAP`
+
+Headers: `saineighbor.h`, `sairoute.h`, `sainexthop.h`, `sainexthopgroup.h`.
+
+
+== Dependency notes
+
+Typical ordering:
+
+. **ROUTER_INTERFACE** for the egress L3 interface exists.
+. **NEIGHBOR_ENTRY** on that RIF (keyed by RIF + IP) resolves the next-layer-2 information.
+. **NEXT_HOP** objects reference **ROUTER_INTERFACE** (and optionally **NEIGHBOR_ENTRY**-related data for IP NH types per `sainexthop.h`).
+. **NEXT_HOP_GROUP** aggregates **NEXT_HOP_GROUP_MEMBER** rows, each pointing at a **NEXT_HOP** OID for ECMP or resilient hashing.
+. **ROUTE_ENTRY** (keyed by VRF + prefix) points at a **NEXT_HOP** or **NEXT_HOP_GROUP** OID.
+. **NEXT_HOP_GROUP_MAP** supplies indirection maps used by some forwarding schemes (see `@objects` in `sainexthopgroup.h`).
+
+Destroy order is generally the reverse: remove routes before NHGs/NHs that become unused, and neighbors last when no NH depends on them.
+
+
+== Diagram
+
+[plantuml, l3-routing-nh, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_VIRTUAL_ROUTER" as VR
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "NEIGHBOR_ENTRY" as NE
+rectangle "NEXT_HOP" as NH
+rectangle "NEXT_HOP_GROUP" as NHG
+rectangle "NEXT_HOP_GROUP_MEMBER" as NHGM
+rectangle "ROUTE_ENTRY" as RT
+
+VR --> RIF
+RIF --> NE : key
+NE ..> NH : NH type may use RIF + IP
+NH --> RIF
+NHGM --> NHG
+NHGM --> NH
+RT ..> VR : key
+RT --> NHG
+RT --> NH : alternative
+@enduml
+----

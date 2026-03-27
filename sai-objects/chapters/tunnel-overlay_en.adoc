@@ -1,0 +1,53 @@
+= Tunnels, overlay maps, and SRv6 segments
+
+== Overview
+
+Encapsulation overlays (VXLAN, IP-in-IP, MPLS, SRv6) use **tunnel** objects, **maps**, and **terminator** entries. MPLS labels use **in-segment** keyed entries; SRv6 uses **SID lists** and **MY_SID** keyed entries.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_TUNNEL_MAP`, `SAI_OBJECT_TYPE_TUNNEL_MAP_ENTRY`
+* `SAI_OBJECT_TYPE_TUNNEL`, `SAI_OBJECT_TYPE_TUNNEL_TERM_TABLE_ENTRY`
+* `SAI_OBJECT_TYPE_SWITCH_TUNNEL`
+* `SAI_OBJECT_TYPE_INSEG_ENTRY` (keyed)
+* `SAI_OBJECT_TYPE_SRV6_SIDLIST`
+* `SAI_OBJECT_TYPE_MY_SID_ENTRY` (keyed)
+
+Header: `saitunnel.h`, `saimpls.h`, `saisrv6.h`, `saiswitch.h` (switch tunnel).
+
+
+== Dependency notes
+
+* **TUNNEL_MAP** + **TUNNEL_MAP_ENTRY** define VNI / VLAN / VR / custom mapping used by encapsulation decap paths.
+* **TUNNEL** references **UNDERLAY** interfaces (RIF / next hop / router interface per tunnel type attributes) and map objects.
+* **TUNNEL_TERM_TABLE_ENTRY** matches incoming tunneled packets and binds them to **TUNNEL** / bridge / RIF termination targets.
+* **SWITCH_TUNNEL** models switch-scoped tunnel parameters that relate **TUNNEL** OIDs to the **SWITCH**.
+* **INSEG_ENTRY** keys an incoming MPLS label to **NEXT_HOP** (or NHG) for L3 VPN / LSP termination.
+* **SRV6_SIDLIST** is referenced from **NEXT_HOP** for SRv6 SIDs; **MY_SID_ENTRY** programs local SID behaviors on a **ROUTER_INTERFACE**.
+
+
+== Diagram
+
+[plantuml, tunnel-overlay, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_TUNNEL_MAP" as TM
+rectangle "SAI_TUNNEL_MAP_ENTRY" as TME
+rectangle "SAI_TUNNEL" as TUN
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "SAI_TUNNEL_TERM_TABLE_ENTRY" as TERM
+rectangle "SAI_NEXT_HOP" as NH
+rectangle "INSEG_ENTRY" as INSEG
+rectangle "SAI_SRV6_SIDLIST" as SIDL
+
+TM --> TME
+TUN --> TM
+TUN --> RIF : underlay / overlay attrs
+TERM --> TUN
+NH --> TUN : tunnel-type NH
+INSEG --> NH
+NH --> SIDL : SRv6
+@enduml
+----

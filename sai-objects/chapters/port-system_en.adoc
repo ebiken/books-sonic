@@ -1,0 +1,57 @@
+= Port, LAG, and related physical objects
+
+== Overview
+
+Physical connectivity and link aggregation are expressed with **port** OIDs, **LAG** aggregates, and optional **system** / **serdes** / **PoE** objects. Most L2 and L3 features ultimately reference a `SAI_PORT` or `SAI_LAG` OID (directly or through `SAI_BRIDGE_PORT`).
+
+v1.18 object types in this chapter:
+
+* `SAI_OBJECT_TYPE_PORT`
+* `SAI_OBJECT_TYPE_LAG`, `SAI_OBJECT_TYPE_LAG_MEMBER`
+* `SAI_OBJECT_TYPE_SYSTEM_PORT`
+* `SAI_OBJECT_TYPE_PORT_CONNECTOR`, `SAI_OBJECT_TYPE_PORT_SERDES`
+* `SAI_OBJECT_TYPE_PORT_POOL`
+* `SAI_OBJECT_TYPE_POE_DEVICE`, `SAI_OBJECT_TYPE_POE_PSE`, `SAI_OBJECT_TYPE_POE_PORT`
+
+Headers: `saiport.h`, `sailag.h`, `saisystemport.h`, `saipoe.h`.
+
+
+== Dependency notes
+
+* **LAG** groups ports: `LAG_MEMBER` attributes bind a **member port OID** to a **LAG OID**. Remove members before removing the LAG when the ASIC requires an empty aggregate.
+* **SYSTEM_PORT** models VoQ / fabric-facing system ports on modular systems; attributes reference switch-level context. It is used together with `SAI_PORT` in scale-out designs.
+* **PORT_SERDES** and **PORT_CONNECTOR** tune lane-level electrical parameters or breakout mapping; they reference **PORT** (or related) OIDs per `saiport.h` / `saiportserdes`-style attributes in v1.18 headers.
+* **PORT_POOL** links a port to a **BUFFER_POOL** (see the QoS chapter).
+* **PoE** hierarchy: device / PSE / port objects chain PoE control to front-panel port resources.
+
+The diagram below shows **which object types reference which others**. A real LAG still has **one `SAI_LAG_MEMBER` OID per member `SAI_PORT`**; repeating the same box for two ports was only an example of a two-link aggregate, not a second object *type*.
+
+
+== Diagram
+
+[plantuml, port-system-dep, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_PORT" as P
+rectangle "SAI_LAG" as LAG
+rectangle "SAI_LAG_MEMBER" as LM
+rectangle "SAI_PORT_POOL" as PP
+rectangle "SAI_BUFFER_POOL" as BP <<QoS>>
+rectangle "SAI_POE_DEVICE" as PD
+rectangle "SAI_POE_PSE" as PSE
+rectangle "SAI_POE_PORT" as PPoe
+
+SW --> P : many port OIDs
+SW --> LAG
+LM --> LAG : LAG OID
+LM --> P : member port OID\n(1..N members)
+PP --> P
+PP --> BP
+PD --> PSE
+PSE --> PPoe
+PPoe --> P
+@enduml
+----

@@ -1,0 +1,45 @@
+= Advanced and optional features
+
+== Overview
+
+This chapter collects object types that are less central to a basic L2/L3 switch or that depend on specialized hardware.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_MY_MAC` -- controlled MAC termination on a RIF (`saimymac.h`)
+* `SAI_OBJECT_TYPE_ISOLATION_GROUP`, `SAI_OBJECT_TYPE_ISOLATION_GROUP_MEMBER` -- port isolation clusters (`saiisolationgroup.h`)
+* `SAI_OBJECT_TYPE_ARS_PROFILE`, `SAI_OBJECT_TYPE_ARS` -- adaptive routing / alternate routing sets (`saiarsprofile.h`, `saiars.h`)
+* `SAI_OBJECT_TYPE_SYNCE_CLOCK` -- synchronous Ethernet clocking (`saisynce.h`)
+
+
+== Dependency notes
+
+* **MY_MAC** entries reference **ROUTER_INTERFACE** and match inner MAC addresses for services such as EVPN IRB (`saimymac.h`).
+* **ISOLATION_GROUP** contains **ISOLATION_GROUP_MEMBER** rows pointing at **PORT** OIDs to enforce traffic isolation between members.
+* **ARS** references **ARS_PROFILE** and ties into **NEXT_HOP_GROUP** / port-level adaptive routing attributes per `saiars.h`.
+* **SYNCE_CLOCK** attaches to **PORT** (or clock hierarchy) for network timing distribution (`saisynce.h`).
+
+
+== Diagram
+
+[plantuml, advanced-optional, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "SAI_MY_MAC" as MM
+rectangle "SAI_ISOLATION_GROUP" as IG
+rectangle "SAI_ISOLATION_GROUP_MEMBER" as IGM
+rectangle "SAI_PORT" as P
+rectangle "SAI_ARS_PROFILE" as AP
+rectangle "SAI_ARS" as ARS
+rectangle "SAI_SYNCE_CLOCK" as SC
+
+MM --> RIF
+IGM --> IG
+IGM --> P
+ARS --> AP
+SC --> P
+@enduml
+----

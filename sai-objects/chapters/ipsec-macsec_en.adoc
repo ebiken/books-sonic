@@ -1,0 +1,46 @@
+= IPsec and MACsec
+
+== Overview
+
+Encryption at Layer 3 and Layer 2 uses parallel hierarchies: a **crypto domain** object, **port** bindings, and **security association** rows.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_IPSEC`, `SAI_OBJECT_TYPE_IPSEC_PORT`, `SAI_OBJECT_TYPE_IPSEC_SA`
+* `SAI_OBJECT_TYPE_MACSEC`, `SAI_OBJECT_TYPE_MACSEC_PORT`, `SAI_OBJECT_TYPE_MACSEC_FLOW`, `SAI_OBJECT_TYPE_MACSEC_SC`, `SAI_OBJECT_TYPE_MACSEC_SA`
+
+Headers: `saiipsec.h`, `saimacsec.h`.
+
+
+== Dependency notes
+
+* **IPSEC** scopes the IPsec implementation on a **SWITCH**. **IPSEC_PORT** binds **PORT** OIDs with cipher / tunnel parameters. **IPSEC_SA** rows reference ports / flows per `saiipsec.h`.
+* **MACSEC** object configures the MACsec entity; **MACSEC_PORT** attaches to **PORT**. **MACSEC_FLOW** / **MACSEC_SC** / **MACSEC_SA** refine secure channels and associations with parent references in `saimacsec.h`.
+
+
+== Diagram
+
+[plantuml, ipsec-macsec, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_IPSEC" as IP
+rectangle "SAI_IPSEC_PORT" as IPP
+rectangle "SAI_IPSEC_SA" as ISA
+rectangle "SAI_MACSEC" as MS
+rectangle "SAI_MACSEC_PORT" as MSP
+rectangle "SAI_MACSEC_FLOW" as MSF
+rectangle "SAI_PORT" as P
+
+SW --> IP
+IP --> IPP
+IPP --> P
+ISA --> IPP
+SW --> MS
+MS --> MSP
+MSP --> P
+MSF --> MSP
+@enduml
+----

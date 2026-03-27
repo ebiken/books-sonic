@@ -1,0 +1,90 @@
+= Introduction: SAI object model (v1.18)
+
+== Scope and upstream
+
+This book explains how **SAI objects** relate to each other: which object types exist in **SAI v1.18**, how they reference each other through attributes, and a **typical** create order for datapath features.
+
+Canonical sources:
+
+* https://github.com/opencomputeproject/SAI/tree/v1.18[OCP SAI repository, tag v1.18]
+* `inc/saitypes.h` -- `sai_object_type_t` lists every standard object type through `SAI_OBJECT_TYPE_MAX` (v1.18 includes types such as `PORT_LLR_PROFILE`).
+* `inc/saiobject.h` -- bulk and key APIs; `sai_object_key_entry_t` enumerates **keyed** (non-OID) object kinds.
+
+Adaptation layers (for example SONiC orchagent) may impose stricter ordering than SAI headers imply. Treat lifecycle notes here as **documentation defaults**, not vendor guarantees.
+
+
+== Switch as the root
+
+`SAI_OBJECT_TYPE_SWITCH` is the logical root. Most other objects are created in the context of a **switch ID** passed to `sai_create_*` or entry APIs. Attributes on the switch object point at global resources (hash profiles, default VLAN, and similar).
+
+
+== OID objects vs keyed entries
+
+**OID objects** are represented by `sai_object_id_t`. You create them with `sai_create_<object>_fn`, remove them with `sai_remove_<object>_fn`, and set attributes with `sai_set_<object>_fn`.
+
+**Keyed entries** do not use a standalone OID for the row. They are identified by a **composite key** (for example VLAN + MAC for FDB, or VRF + IP prefix for routes). You use `create_neighbor_entry`, `create_route_entry`, `create_fdb_entry`, and analogous entry APIs. The metadata still assigns a `SAI_OBJECT_TYPE_*` value for bulk get and introspection (`sai_object_key_entry_t` in `saiobject.h`).
+
+
+== Reading dependencies in headers
+
+Object headers under `inc/` document attributes with Doxygen-style tags. Look for:
+
+* `@objects OBJECT_TYPE` -- the attribute value is an object ID of that type (or a list).
+* `@validonly ...` -- when an attribute is meaningful only if another attribute has a given value.
+
+Together, these define the **reference graph**: A references B if A has an attribute whose `@objects` type is B.
+
+
+== End-to-end picture (datapath skeleton)
+
+[plantuml, intro-model-overview, png]
+----
+@startuml
+skinparam defaultFontSize 10
+skinparam rectangleBackgroundColor #E3F2FD
+
+rectangle "SAI_SWITCH" as SW
+
+rectangle "SAI_PORT / SAI_LAG" as PL
+rectangle "SAI_BRIDGE\nSAI_BRIDGE_PORT\nSAI_VLAN" as L2
+rectangle "SAI_VIRTUAL_ROUTER\nSAI_ROUTER_INTERFACE" as L3A
+rectangle "SAI_NEIGHBOR_ENTRY\nSAI_ROUTE_ENTRY" as L3B
+rectangle "SAI_NEXT_HOP\nSAI_NEXT_HOP_GROUP" as L3C
+
+SW --> PL
+SW --> L2
+SW --> L3A
+L2 --> L3A : RIF on port/VLAN
+L3A --> L3B
+L3A --> L3C
+L3B ..> L3C : route -> NH / NHG
+@enduml
+----
+
+
+== Object type to header map (common)
+
+[cols="1,2",options="header"]
+|===
+| Object family | Primary v1.18 headers
+| Port, LAG | `saiport.h`, `sailag.h`
+| Bridge, VLAN, STP | `saibridge.h`, `saivlan.h`, `saistp.h`
+| FDB | `saifdb.h`
+| VRF, RIF | `saivirtualrouter.h`, `sairouterinterface.h`
+| Neighbor, route, NH | `saineighbor.h`, `sairoute.h`, `sainexthop.h`, `sainexthopgroup.h`
+| ACL | `saiacl.h`
+| QoS / buffer | `saiqosmap.h`, `saiqueue.h`, `saischeduler.h`, `saischedulergroup.h`, `saiwred.h`, `saibuffer.h`
+| Tunnel | `saitunnel.h`
+| Host interface | `saihostif.h`
+|===
+
+Experimental object types in v1.18 (for example some `DTEL_*` types) are still modeled like other OID objects; check `saitypes.h` comments for the experimental marker.
+
+
+== API shape (reference)
+
+* Switch: `sai_switch_api_t` in `sai.h`
+* Each object family: `sai_<family>_api_t` in the matching header
+* Generic queries: `sai_object_type_query`, `sai_object_type_get_availability` (see `sai.h`)
+
+The next chapters group `SAI_OBJECT_TYPE_*` values by feature and spell out the usual dependency edges between them.

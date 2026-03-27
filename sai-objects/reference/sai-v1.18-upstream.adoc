@@ -1,0 +1,6 @@
+= SAI v1.18 upstream pointers
+
+* Tag tree: https://github.com/opencomputeproject/SAI/tree/v1.18
+* Object type enum: `inc/saitypes.h` (`sai_object_type_t`)
+* Keyed object keys: `inc/saiobject.h` (`sai_object_key_entry_t`)
+* Per-feature headers: `inc/sai*.h` (for example `saiport.h`, `sairouterinterface.h`)

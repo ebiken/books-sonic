@@ -1,0 +1,41 @@
+= Mirror and samplepacket
+
+== Overview
+
+SPAN / ERSPAN-style mirroring and sampling use dedicated session objects referenced from **PORT**, **ACL_ENTRY**, or other bind points.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_MIRROR_SESSION`
+* `SAI_OBJECT_TYPE_SAMPLEPACKET`
+
+Headers: `saimirror.h`, `saisamplepacket.h`.
+
+
+== Dependency notes
+
+* **MIRROR_SESSION** attributes describe destination (RIF, tunnel, port, truncate, sampling rate). **PORT** / **ACL** / **VLAN** objects reference mirror session OIDs to activate mirroring (`saimirror.h`, `saiport.h`, `saiacl.h`).
+* **SAMPLEPACKET** defines sampling parameters; **SWITCH** or **PORT** attributes may reference it for statistical sampling paths (`saisamplepacket.h`, `saiswitch.h`).
+
+
+== Diagram
+
+[plantuml, mirror-sample, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_MIRROR_SESSION" as MS
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "SAI_TUNNEL" as TUN
+rectangle "SAI_PORT" as P
+rectangle "SAI_SAMPLEPACKET" as SP
+rectangle "SAI_SWITCH" as SW
+
+MS --> RIF : dest type
+MS --> TUN
+MS --> P
+SW --> SP
+P ..> MS : mirror to session
+@enduml
+----

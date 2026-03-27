@@ -1,0 +1,49 @@
+= Host interface and CPU path
+
+== Overview
+
+The **host interface** subsystem connects the ASIC to the control-plane stack: netdevices, traps, and packet I/O. **Generic programmable** exposes vendor extensions.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_HOSTIF`
+* `SAI_OBJECT_TYPE_HOSTIF_TRAP_GROUP`, `SAI_OBJECT_TYPE_HOSTIF_TRAP`, `SAI_OBJECT_TYPE_HOSTIF_USER_DEFINED_TRAP`
+* `SAI_OBJECT_TYPE_HOSTIF_TABLE_ENTRY`
+* `SAI_OBJECT_TYPE_HOSTIF_PACKET`
+* `SAI_OBJECT_TYPE_GENERIC_PROGRAMMABLE`
+
+Headers: `saihostif.h`, `saigenericprogrammable.h`.
+
+
+== Dependency notes
+
+* **HOSTIF_TRAP_GROUP** sets policer / queue for traps; **HOSTIF_TRAP** defines built-in trap IDs and actions; **HOSTIF_USER_DEFINED_TRAP** extends the space for ACL-driven traps.
+* **HOSTIF** creates a host-facing object (for example netdev OID) over a **PORT** / **LAG** / **VLAN** / **SYSTEM_PORT** per `SAI_HOSTIF_ATTR_TYPE`.
+* **HOSTIF_TABLE_ENTRY** steers traffic to **HOSTIF** or **TRAP** based on match (router interface, VLAN, wildcard per attributes).
+* **HOSTIF_PACKET** is the API channel for TX/RX of raw packets (not a long-lived datapath binding like other objects).
+* **GENERIC_PROGRAMMABLE** references **SWITCH** and carries vendor-defined tables / attributes.
+
+
+== Diagram
+
+[plantuml, hostif-cpu, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_HOSTIF_TRAP_GROUP" as TG
+rectangle "SAI_HOSTIF_TRAP" as TR
+rectangle "SAI_HOSTIF" as H
+rectangle "SAI_PORT" as P
+rectangle "SAI_HOSTIF_TABLE_ENTRY" as HTE
+rectangle "SAI_GENERIC_PROGRAMMABLE" as GP
+
+SW --> TG
+TR --> TG
+H --> P
+HTE --> H
+HTE --> TR
+SW --> GP
+@enduml
+----

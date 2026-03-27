@@ -1,0 +1,44 @@
+= Hash, ECMP fine-grained fields, and UDF
+
+== Overview
+
+Load balancing and ACL flexible match use abstract **hash** and **UDF** objects. The switch binds hash objects for ECMP / LAG / ECMP fine-grained selection; UDFs extend parser/programmable match for ACL and other features.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_HASH`
+* `SAI_OBJECT_TYPE_FINE_GRAINED_HASH_FIELD`
+* `SAI_OBJECT_TYPE_UDF`, `SAI_OBJECT_TYPE_UDF_MATCH`, `SAI_OBJECT_TYPE_UDF_GROUP`
+
+Headers: `saihash.h`, `saiudf.h`, `saiswitch.h` (switch-level hash attributes).
+
+
+== Dependency notes
+
+* **HASH** OIDs are referenced from **SWITCH** attributes (for example ECMP / LAG hash) per `saiswitch.h`.
+* **FINE_GRAINED_HASH_FIELD** refines which fields participate in fine-grained ECMP; references chain per `saihash.h`.
+* **UDF_GROUP** contains **UDF** objects; **UDF** references **UDF_MATCH** for header match criteria. **ACL_ENTRY** may reference UDF groups for user-defined match (see `saiacl.h`).
+
+
+== Diagram
+
+[plantuml, hash-udf, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_HASH" as H
+rectangle "SAI_FINE_GRAINED_HASH_FIELD" as FGH
+rectangle "SAI_UDF_GROUP" as UG
+rectangle "SAI_UDF" as U
+rectangle "SAI_UDF_MATCH" as UM
+rectangle "SAI_ACL_ENTRY" as ACL
+
+SW --> H
+H --> FGH
+UG --> U
+U --> UM
+ACL ..> UG : optional match
+@enduml
+----

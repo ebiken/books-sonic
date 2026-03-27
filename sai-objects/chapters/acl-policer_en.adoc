@@ -1,0 +1,52 @@
+= ACL tables, entries, and policers
+
+== Overview
+
+Policy uses table-centric ACL objects: **tables**, **entries**, **counters**, **ranges**, and **table groups** for bind points (port, LAG, RIF, VLAN, switch). **Policer** OIDs rate-limit or mark traffic referenced from ACL or other features.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_ACL_TABLE`, `SAI_OBJECT_TYPE_ACL_ENTRY`
+* `SAI_OBJECT_TYPE_ACL_COUNTER`, `SAI_OBJECT_TYPE_ACL_RANGE`
+* `SAI_OBJECT_TYPE_ACL_TABLE_GROUP`, `SAI_OBJECT_TYPE_ACL_TABLE_GROUP_MEMBER`
+* `SAI_OBJECT_TYPE_ACL_TABLE_CHAIN_GROUP` (chained tables)
+* `SAI_OBJECT_TYPE_POLICER`
+
+Header: `saiacl.h`, `saipolicer.h`.
+
+
+== Dependency notes
+
+* Create **ACL_TABLE** (or bind via **ACL_TABLE_GROUP**) before **ACL_ENTRY** rows targeting that table.
+* **ACL_ENTRY** match fields may reference **ACL_RANGE** (L4 ports), **UDF_GROUP** (flexible match), or **FDB** / **ROUTE** metadata depending on table stage and type.
+* **ACL_COUNTER** is attached to entries for byte / packet statistics.
+* **ACL_TABLE_GROUP** is bound to a **PORT**, **LAG**, **ROUTER_INTERFACE**, **SWITCH**, or other bindable OID; **ACL_TABLE_GROUP_MEMBER** orders **ACL_TABLE** OIDs in the group.
+* **ACL_TABLE_CHAIN_GROUP** expresses vendor-specific table chaining; members reference other ACL objects per `saiacl.h`.
+* **POLICER** OIDs are referenced from **ACL_ENTRY** actions (meter / police) and optionally elsewhere (`@objects` in headers).
+
+
+== Diagram
+
+[plantuml, acl-policer, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_PORT_or_RIF" as BIND
+rectangle "SAI_ACL_TABLE_GROUP" as ATG
+rectangle "SAI_ACL_TABLE_GROUP_MEMBER" as ATGM
+rectangle "SAI_ACL_TABLE" as AT
+rectangle "SAI_ACL_ENTRY" as AE
+rectangle "SAI_ACL_COUNTER" as AC
+rectangle "SAI_ACL_RANGE" as AR
+rectangle "SAI_POLICER" as POL
+
+BIND --> ATG
+ATGM --> ATG
+ATGM --> AT
+AE --> AT
+AE --> AC
+AE --> AR
+AE --> POL
+@enduml
+----

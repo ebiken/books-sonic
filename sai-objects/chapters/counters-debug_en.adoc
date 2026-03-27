@@ -1,0 +1,38 @@
+= Counter and debug counter objects
+
+== Overview
+
+Generic **counter** IDs abstract ASIC statistics. **Debug counters** attach to drop / exception reasons for troubleshooting.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_COUNTER`
+* `SAI_OBJECT_TYPE_DEBUG_COUNTER`
+
+Headers: `saicounter.h`, `saidebugcounter.h`.
+
+
+== Dependency notes
+
+* **COUNTER** OIDs are referenced from **PORT**, **QUEUE**, **TUNNEL**, **BUFFER_POOL**, and other objects when attributes use `sai_object_id_t` counter bindings (`@objects SAI_OBJECT_TYPE_COUNTER` patterns in headers).
+* **DEBUG_COUNTER** binds to **SWITCH** scope and indexes vendor-defined drop reasons; creation order is typically after **SWITCH** initialization (`saidebugcounter.h`).
+
+
+== Diagram
+
+[plantuml, counters-debug, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_COUNTER" as C
+rectangle "SAI_DEBUG_COUNTER" as DC
+rectangle "SAI_PORT" as P
+rectangle "SAI_QUEUE" as Q
+
+SW --> DC
+P --> C
+Q --> C
+@enduml
+----

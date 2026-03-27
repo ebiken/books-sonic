@@ -1,0 +1,46 @@
+= TAM and DTEL telemetry
+
+== Overview
+
+Telemetry and Advanced Monitoring (TAM) builds a graph of **telemetry**, **collector**, **event**, and **report** objects. **DTEL** objects (marked experimental in v1.18) cover INT-style dataplane telemetry.
+
+v1.18 object types (representative set from `saitypes.h`):
+
+* `SAI_OBJECT_TYPE_TAM`, `SAI_OBJECT_TYPE_TAM_MATH_FUNC`, `SAI_OBJECT_TYPE_TAM_REPORT`, `SAI_OBJECT_TYPE_TAM_EVENT_THRESHOLD`, `SAI_OBJECT_TYPE_TAM_TEL_TYPE`, `SAI_OBJECT_TYPE_TAM_TRANSPORT`, `SAI_OBJECT_TYPE_TAM_TELEMETRY`, `SAI_OBJECT_TYPE_TAM_COLLECTOR`, `SAI_OBJECT_TYPE_TAM_EVENT_ACTION`, `SAI_OBJECT_TYPE_TAM_EVENT`, `SAI_OBJECT_TYPE_TAM_INT`, `SAI_OBJECT_TYPE_TAM_COUNTER_SUBSCRIPTION`
+* `SAI_OBJECT_TYPE_DTEL`, `SAI_OBJECT_TYPE_DTEL_QUEUE_REPORT`, `SAI_OBJECT_TYPE_DTEL_INT_SESSION`, `SAI_OBJECT_TYPE_DTEL_REPORT_SESSION`, `SAI_OBJECT_TYPE_DTEL_EVENT` (experimental)
+
+Headers: `saitam.h`, `saidtel.h`.
+
+
+== Dependency notes
+
+* TAM objects form a DAG: **TAM** -> **TAM_TELEMETRY** -> collectors / math functions / reports; **TAM_EVENT** chains thresholds and actions. Exact `@objects` edges are in `saitam.h`.
+* **TAM_COUNTER_SUBSCRIPTION** binds counter telemetry streams to **COUNTER** or stats sources per v1.18 definitions.
+* **DTEL** objects configure INT sessions, queue reports, and export sessions; attributes reference **PORT** / **SWITCH** / **QUEUE** as needed (`saidtel.h`). Treat DTEL as experimental when integrating with NOS code.
+
+
+== Diagram
+
+[plantuml, tam-dtel, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_TAM" as TAM
+rectangle "SAI_TAM_TELEMETRY" as TEL
+rectangle "SAI_TAM_COLLECTOR" as COL
+rectangle "SAI_TAM_REPORT" as REP
+rectangle "SAI_TAM_EVENT" as EV
+rectangle "SAI_DTEL" as DTEL
+rectangle "SAI_DTEL_INT_SESSION" as INT
+
+SW --> TAM
+TAM --> TEL
+TEL --> COL
+TEL --> REP
+TAM --> EV
+SW --> DTEL
+DTEL --> INT
+@enduml
+----

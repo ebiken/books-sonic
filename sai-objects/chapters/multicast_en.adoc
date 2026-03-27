@@ -1,0 +1,49 @@
+= L3 and L2 multicast objects
+
+== Overview
+
+Multicast replication uses **groups**, **members**, and **keyed entries** for (*,G) / (S,G) style forwarding. v1.18 includes bridge-level and IP multicast constructs.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_L2MC_GROUP`, `SAI_OBJECT_TYPE_L2MC_GROUP_MEMBER`
+* `SAI_OBJECT_TYPE_IPMC_GROUP`, `SAI_OBJECT_TYPE_IPMC_GROUP_MEMBER`
+* `SAI_OBJECT_TYPE_L2MC_ENTRY`, `SAI_OBJECT_TYPE_IPMC_ENTRY` (keyed)
+* `SAI_OBJECT_TYPE_RPF_GROUP`, `SAI_OBJECT_TYPE_RPF_GROUP_MEMBER`
+
+Headers: `sail2mc.h`, `sail2mcgroup.h`, `saiipmc.h`, `saiipmcgroup.h`, `sairpfgroup.h`.
+
+
+== Dependency notes
+
+* **L2MC_GROUP** holds **L2MC_GROUP_MEMBER** rows that point at output **ROUTER_INTERFACE** or **BRIDGE_PORT** OIDs depending on replication model (`sail2mcgroup.h`).
+* **IPMC_GROUP** / **IPMC_GROUP_MEMBER** mirror the pattern at L3 (`saiipmcgroup.h`).
+* **L2MC_ENTRY** / **IPMC_ENTRY** keyed objects select a group OID for a given VLAN / RPF / SG context (`sail2mc.h`, `saiipmc.h`).
+* **RPF_GROUP** expresses reverse-path forwarding interfaces for multicast trees; **RPF_GROUP_MEMBER** lists member RIFs.
+
+
+== Diagram
+
+[plantuml, multicast-tree, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_L2MC_GROUP" as L2G
+rectangle "SAI_L2MC_GROUP_MEMBER" as L2GM
+rectangle "SAI_BRIDGE_PORT_or_RIF" as OUT
+
+rectangle "SAI_IPMC_GROUP" as IPG
+rectangle "SAI_IPMC_GROUP_MEMBER" as IPGM
+
+rectangle "L2MC_ENTRY" as L2E
+rectangle "IPMC_ENTRY" as IPE
+
+L2GM --> L2G
+L2GM --> OUT
+IPGM --> IPG
+IPGM --> OUT
+L2E --> L2G
+IPE --> IPG
+@enduml
+----

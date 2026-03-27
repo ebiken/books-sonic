@@ -1,0 +1,51 @@
+= BFD, TWAMP, and ICMP echo
+
+== Overview
+
+Operations and measurement sessions are first-class OIDs bound to **SWITCH** and L3/L2 context (RIF, VR, next hop) per feature.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_BFD_SESSION`
+* `SAI_OBJECT_TYPE_TWAMP_SESSION`
+* `SAI_OBJECT_TYPE_ICMP_ECHO_SESSION`
+
+Headers: `saibfd.h`, `saitwamp.h`, `saiicmpecho.h`.
+
+
+== Dependency notes
+
+* **BFD_SESSION** attributes reference **VIRTUAL_ROUTER**, **ROUTER_INTERFACE**, **NEXT_HOP**, or **PORT** depending on session type (`saibfd.h`).
+* **TWAMP_SESSION** binds sender/reflector roles to switch ports / RIFs and related UDP endpoints (`saitwamp.h`).
+* **ICMP_ECHO_SESSION** models ICMP echo probes with source / dest addressing tied to VRF and interface objects (`saiicmpecho.h`).
+
+
+== Diagram
+
+[plantuml, oam-bfd, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_BFD_SESSION" as BFD
+rectangle "SAI_TWAMP_SESSION" as TW
+rectangle "SAI_ICMP_ECHO_SESSION" as ICMP
+rectangle "SAI_VIRTUAL_ROUTER" as VR
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "SAI_NEXT_HOP" as NH
+rectangle "SAI_PORT" as P
+
+SW --> BFD
+SW --> TW
+SW --> ICMP
+BFD --> VR
+BFD --> RIF
+BFD --> NH
+BFD --> P
+TW --> P
+TW --> RIF
+ICMP --> VR
+ICMP --> RIF
+@enduml
+----

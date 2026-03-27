@@ -1,0 +1,39 @@
+= L2 forwarding entries (FDB)
+
+== Overview
+
+MAC learning and static MAC programming use **keyed FDB entries** and optional **multicast FDB** keys. `SAI_OBJECT_TYPE_FDB_FLUSH` is a control pseudo-type for flush operations rather than a persistent row.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_FDB_ENTRY`
+* `SAI_OBJECT_TYPE_MCAST_FDB_ENTRY`
+* `SAI_OBJECT_TYPE_FDB_FLUSH` (operation / handle semantics per `saifdb.h`)
+
+Header: `saifdb.h`, `saimcastfdb.h`.
+
+
+== Dependency notes
+
+* **FDB_ENTRY** key includes **bridge type**, **bridge ID / RIF** (depending on bridge model), **MAC**, and **VLAN** or bridge port identification fields. The entry's attributes reference the target **BRIDGE_PORT** (or equivalent) for forwarding.
+* **MCAST_FDB_ENTRY** programs multicast MAC forwarding on a VLAN / bridge context; keys and `@objects` references tie to **VLAN** / **L2MC_GROUP** usage as described in `saimcastfdb.h`.
+* L2 multicast replication groups (`SAI_L2MC_*`) are covered in the multicast chapter; FDB multicast entries interact with that machinery.
+
+
+== Diagram
+
+[plantuml, l2-forwarding-fdb, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_BRIDGE" as BR
+rectangle "SAI_VLAN" as V
+rectangle "SAI_BRIDGE_PORT" as BP
+rectangle "FDB_ENTRY\n(keyed)" as FDB
+
+FDB ..> BR : key
+FDB ..> V : key / bridge type
+FDB --> BP : outcome / dest
+@enduml
+----

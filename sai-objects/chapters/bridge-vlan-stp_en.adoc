@@ -1,0 +1,49 @@
+= Bridge, VLAN, and STP
+
+== Overview
+
+Layer-2 broadcast domains and spanning tree are modeled with **bridge**, **bridge port**, **VLAN**, and **STP** objects. In the common 1Q bridge model, a `SAI_BRIDGE_PORT` attaches a **PORT**, **LAG**, or **TUNNEL** OID to a `SAI_BRIDGE` and can carry VLAN membership semantics.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_BRIDGE`, `SAI_OBJECT_TYPE_BRIDGE_PORT`
+* `SAI_OBJECT_TYPE_VLAN`, `SAI_OBJECT_TYPE_VLAN_MEMBER`
+* `SAI_OBJECT_TYPE_STP`, `SAI_OBJECT_TYPE_STP_PORT`
+
+Headers: `saibridge.h`, `saivlan.h`, `saistp.h`.
+
+
+== Dependency notes
+
+* **BRIDGE** is created per switch (or default bridge used). **BRIDGE_PORT** attributes reference the underlying **PORT** / **LAG** / **TUNNEL** OID and the parent **BRIDGE**.
+* **VLAN** objects represent VLAN IDs in hardware. **VLAN_MEMBER** binds a **BRIDGE_PORT** to a **VLAN** with tagging mode (tagged / untagged / priority-tagged per attributes).
+* **STP** instance OIDs are associated with bridges; **STP_PORT** links STP state to **BRIDGE_PORT** (or port-related OID per header).
+
+
+== Diagram
+
+[plantuml, bridge-vlan-stp, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_BRIDGE" as BR
+rectangle "SAI_VLAN" as V
+rectangle "SAI_BRIDGE_PORT" as BP
+rectangle "SAI_PORT_or_LAG" as PL
+rectangle "SAI_VLAN_MEMBER" as VM
+rectangle "SAI_STP" as STP
+rectangle "SAI_STP_PORT" as STPP
+
+SW --> BR
+BR --> BP
+BP --> PL
+BR --> V
+VM --> V
+VM --> BP
+STP --> BR
+STPP --> STP
+STPP --> BP
+@enduml
+----

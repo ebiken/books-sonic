@@ -1,0 +1,42 @@
+= NAT and prefix compression
+
+== Overview
+
+Network address translation and route prefix compression use keyed entries and table OIDs.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_NAT_ZONE_COUNTER`
+* `SAI_OBJECT_TYPE_NAT_ENTRY` (keyed)
+* `SAI_OBJECT_TYPE_PREFIX_COMPRESSION_TABLE`
+* `SAI_OBJECT_TYPE_PREFIX_COMPRESSION_ENTRY` (keyed)
+
+Headers: `sainat.h`, `saiprefixcompression.h`.
+
+
+== Dependency notes
+
+* **NAT_ENTRY** keys identify translation tuples (inside / outside addresses and zones per `sainat.h`). Related **ROUTER_INTERFACE** / **VR** context appears in key or attributes.
+* **NAT_ZONE_COUNTER** tracks per-zone statistics and references NAT scope objects per header.
+* **PREFIX_COMPRESSION_TABLE** is created first; **PREFIX_COMPRESSION_ENTRY** rows reference the table OID and express compressed prefix mappings for forwarding optimization.
+
+
+== Diagram
+
+[plantuml, nat-prefix, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_VIRTUAL_ROUTER" as VR
+rectangle "SAI_NAT_ZONE_COUNTER" as NZC
+rectangle "NAT_ENTRY" as NE
+rectangle "SAI_PREFIX_COMPRESSION_TABLE" as PCT
+rectangle "PREFIX_COMPRESSION_ENTRY" as PCE
+
+VR ..> NE
+NZC ..> VR
+NE ..> VR
+PCE --> PCT
+@enduml
+----

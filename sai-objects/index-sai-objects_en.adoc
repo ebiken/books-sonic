@@ -1,0 +1,47 @@
+= SAI Object Model
+:doctype: book
+:toc: left
+:toclevels: 3
+:sectnums:
+:imagesdir: images
+
+This book documents the https://github.com/opencomputeproject/SAI/tree/v1.18[OCP SAI v1.18] object model — which `SAI_OBJECT_TYPE_*` values exist, how they reference each other through attributes, and the typical create/destroy order for each feature area. It covers all 115 standard object types from `SAI_OBJECT_TYPE_PORT` through `SAI_OBJECT_TYPE_PORT_LLR_PROFILE`, including both OID-based objects and composite-key entries.
+
+NOTE: For the full list of attributes and members for each object type, refer to the header files under https://github.com/opencomputeproject/SAI/tree/v1.18/inc[SAI v1.18 inc/].
+
+= Physical and L2 Objects
+
+include::chapters/intro-model_en.adoc[leveloffset=+1]
+include::chapters/port-system_en.adoc[leveloffset=+1]
+include::chapters/bridge-vlan-stp_en.adoc[leveloffset=+1]
+include::chapters/l2-forwarding_en.adoc[leveloffset=+1]
+
+= Layer 3 Routing
+
+include::chapters/l3-vrf-rif_en.adoc[leveloffset=+1]
+include::chapters/l3-adjacency-routing_en.adoc[leveloffset=+1]
+
+= Traffic Engineering and Forwarding
+
+include::chapters/hash-udf_en.adoc[leveloffset=+1]
+include::chapters/multicast_en.adoc[leveloffset=+1]
+include::chapters/tunnel-overlay_en.adoc[leveloffset=+1]
+
+= Policy, QoS, and Security
+
+include::chapters/acl-policer_en.adoc[leveloffset=+1]
+include::chapters/qos-buffer_en.adoc[leveloffset=+1]
+include::chapters/nat-prefix_en.adoc[leveloffset=+1]
+include::chapters/ipsec-macsec_en.adoc[leveloffset=+1]
+
+= OAM, Host Interface, and Observability
+
+include::chapters/oam-bfd_en.adoc[leveloffset=+1]
+include::chapters/hostif-cpu_en.adoc[leveloffset=+1]
+include::chapters/mirror-sample_en.adoc[leveloffset=+1]
+include::chapters/tam-dtel_en.adoc[leveloffset=+1]
+include::chapters/counters-debug_en.adoc[leveloffset=+1]
+
+= Advanced and Optional Features
+
+include::chapters/advanced-optional_en.adoc[leveloffset=+1]

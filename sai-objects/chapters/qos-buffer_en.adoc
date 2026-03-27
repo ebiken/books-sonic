@@ -1,0 +1,60 @@
+= QoS maps, queues, schedulers, and buffers
+
+== Overview
+
+Quality of service ties **maps** (DSCP/TC/queue/color), **queues**, **scheduler** hierarchy, **WRED**, and **buffer** profiles to **PORT** (and sometimes **QUEUE**) OIDs. v1.18 also includes **PORT_POOL** and **PORT_LLR_PROFILE** for advanced buffer / latency controls.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_QOS_MAP`
+* `SAI_OBJECT_TYPE_QUEUE`
+* `SAI_OBJECT_TYPE_SCHEDULER`, `SAI_OBJECT_TYPE_SCHEDULER_GROUP`
+* `SAI_OBJECT_TYPE_WRED`
+* `SAI_OBJECT_TYPE_BUFFER_POOL`, `SAI_OBJECT_TYPE_BUFFER_PROFILE`
+* `SAI_OBJECT_TYPE_INGRESS_PRIORITY_GROUP`
+* `SAI_OBJECT_TYPE_PORT_POOL`
+* `SAI_OBJECT_TYPE_PORT_LLR_PROFILE`
+
+Headers: `saiqosmap.h`, `saiqueue.h`, `saischeduler.h`, `saischedulergroup.h`, `saiwred.h`, `saibuffer.h`, `saiport.h`.
+
+
+== Dependency notes
+
+* **BUFFER_POOL** is shared storage; **BUFFER_PROFILE** references a pool and is attached to **INGRESS_PRIORITY_GROUP** or **QUEUE** / **PORT** via port attributes in `saiport.h` / `saibuffer.h`.
+* **PORT_POOL** links a **PORT** to a **BUFFER_POOL** with a usage role (ingress / egress per attributes).
+* **QUEUE** objects are typically created per port with an index; **SCHEDULER_GROUP** trees attach **SCHEDULER** OIDs to shape queue service.
+* **WRED** profiles attach to **QUEUE** or through scheduler / queue attributes for drop behavior.
+* **QOS_MAP** OIDs translate DSCP/TC/DOT1P/... and are bound from **PORT** or **SWITCH** default attributes.
+
+
+== Diagram
+
+[plantuml, qos-buffer, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_PORT" as P
+rectangle "SAI_QUEUE" as Q
+rectangle "SAI_SCHEDULER_GROUP" as SG
+rectangle "SAI_SCHEDULER" as SCH
+rectangle "SAI_WRED" as W
+rectangle "SAI_QOS_MAP" as QM
+rectangle "SAI_BUFFER_POOL" as BP
+rectangle "SAI_BUFFER_PROFILE" as BPR
+rectangle "SAI_INGRESS_PRIORITY_GROUP" as IPG
+rectangle "SAI_PORT_POOL" as PP
+
+P --> Q
+P --> QM
+Q --> SG
+SG --> SCH
+Q --> W
+BP --> BPR
+BPR --> IPG
+BPR --> Q
+PP --> P
+PP --> BP
+IPG ..> P
+@enduml
+----

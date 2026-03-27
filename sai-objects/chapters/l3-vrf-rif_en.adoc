@@ -1,0 +1,38 @@
+= Virtual routers and router interfaces
+
+== Overview
+
+Layer-3 isolation uses **virtual routers** (VRFs). **Router interfaces** (RIFs) attach IP interfaces to **PORT**, **LAG**, **VLAN**, **BRIDGE_PORT**, or **SUB_PORT** style resources depending on `SAI_ROUTER_INTERFACE_ATTR_TYPE`.
+
+v1.18 object types:
+
+* `SAI_OBJECT_TYPE_VIRTUAL_ROUTER`
+* `SAI_OBJECT_TYPE_ROUTER_INTERFACE`
+
+Headers: `saivirtualrouter.h`, `sairouterinterface.h`.
+
+
+== Dependency notes
+
+* Create **VIRTUAL_ROUTER** before **ROUTER_INTERFACE** that uses it (`SAI_ROUTER_INTERFACE_ATTR_VIRTUAL_ROUTER_ID`).
+* **ROUTER_INTERFACE** references the L2 attachment (for example `SAI_ROUTER_INTERFACE_ATTR_PORT_ID` for a port RIF, or VLAN-related OID for SVI-style RIFs per attribute type).
+* Neighbors and routes are **keyed** by VRF + IP (or IPv6) prefix; the VRF field in those keys matches the virtual router instance.
+
+
+== Diagram
+
+[plantuml, l3-vrf-rif, png]
+----
+@startuml
+skinparam defaultFontSize 10
+
+rectangle "SAI_SWITCH" as SW
+rectangle "SAI_VIRTUAL_ROUTER" as VR
+rectangle "SAI_ROUTER_INTERFACE" as RIF
+rectangle "SAI_PORT_or_VLAN" as L2
+
+SW --> VR
+VR --> RIF : VR ID
+RIF --> L2 : port / VLAN / ...
+@enduml
+----
